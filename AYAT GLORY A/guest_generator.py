@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 import auto_deps  # Auto-install & bypass missing modules
 """
-AYAT BR RANK GLORY — Non-Active & Fast Guest Account Generator
-Integrated from Guest Generator reference for AYAT Web System.
-Default: 4 accounts, AYAT prefix, Non-Active mode.
+ANAS BR RANK GLORY — Non-Active & Fast Guest Account Generator
+Integrated from Guest Generator reference for ANAS Web System.
+Default: 4 accounts, ANAS prefix, Non-Active mode.
 """
 
 import hmac
@@ -61,9 +61,9 @@ class Config:
         "SAC": "es", "LK": "en", "VN": "vi", "BR": "pt", "NA": "en"
     }
 
-    BRAND = "AYAT"
-    PASSWORD_PREFIX = "AYAT"
-    NICK_PREFIX = "AYAT"
+    BRAND = "ANAS"
+    PASSWORD_PREFIX = "ANAS"
+    NICK_PREFIX = "ANAS"
 
 
 # Regional IP pools for authentic MajorLogin registration
