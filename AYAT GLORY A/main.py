@@ -457,6 +457,18 @@ import br_engine
 br_engine.set_bot_state(bot_state)
 
 
+
+
+def load_accounts() -> list:
+    if not os.path.exists(ACCOUNTS_FILE):
+        return []
+    try:
+        with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
 # ==================== GLORY PERSISTENCE ====================
 def _load_glory() -> int:
     if os.path.exists(GLORY_FILE):
