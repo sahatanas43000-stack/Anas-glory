@@ -3,12 +3,13 @@
 - Java pushes typed lines with push_input(); main.py's input() consumes them.
 - print()/stdout/stderr from main.py are queued and drained by Java.
 - main.py itself is NOT modified. CI copies AYAT GLORY A/*.py next to this
-  file at APK build time, so `import main` / `runpy.run_module("main")` works.
+  file at APK build time, so `runpy.run_module("main")` works.
 """
 import os
 import queue
 import runpy
 import shutil
+import sys
 import threading
 import traceback
 
@@ -63,7 +64,6 @@ class _Output:
         return False
 
     def fileno(self):
-        # colorama / aiohttp probing: pretend there is no real tty fd.
         raise OSError("no fileno in app terminal")
 
 
@@ -86,8 +86,7 @@ def is_running():
 
 
 def _copy_bundled_json(files_dir):
-    """Copy non-secret .json sitting next to bridge.py into the writable
-    app dir (main.py opens relative paths like clan_state.json)."""
+    """Copy non-secret .json sitting next to bridge.py into the writable app dir."""
     try:
         src_dir = os.path.dirname(os.path.abspath(__file__))
         for name in os.listdir(src_dir):
@@ -96,7 +95,7 @@ def _copy_bundled_json(files_dir):
                 if not os.path.exists(dst):
                     shutil.copyfile(os.path.join(src_dir, name), dst)
     except Exception:
-        pass  # missing json is main.py's business; traceback will show it
+        pass
 
 
 def start(files_dir):
@@ -107,7 +106,7 @@ def start(files_dir):
 
     def runner():
         try:
-            os.chdir(files_dir)  # writable; relative .json writes persist here
+            os.chdir(files_dir)
             sys.stdin = _Input()
             sys.stdout = _Output(sys.__stdout__)
             sys.stderr = _Output(sys.__stderr__)
@@ -118,7 +117,6 @@ def start(files_dir):
         except Exception:
             _out_q.put("\n[AYAT] main.py error:\n" + traceback.format_exc())
 
-    import sys  # runner uses sys; module-level import kept in _copy helper scope
     _thread = threading.Thread(target=runner, daemon=True, name="ayat-main")
     _thread.start()
     return "started"
