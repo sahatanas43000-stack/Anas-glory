@@ -5,7 +5,7 @@ plugins {
 
 // Copy the UNCHANGED engine sources (AYAT GLORY A/*.py) into Chaquopy's
 // python source dir at build time, so no workflow-file edit is needed and
-// main.py in the repo root is never modified. Secrets are never copied:
+// main.py in the repo is never modified. Secrets are never copied:
 // accounts.json / token_cache.json / devices.json are excluded.
 def ayatGloryDir = file("${rootDir.parent}/AYAT GLORY A")
 
@@ -25,31 +25,32 @@ tasks.named('preBuild') {
 android {
     namespace "com.ayat.glory.terminal"
     compileSdk 34
+    // Lets AGP auto-download the NDK in CI (Chaquopy needs it for native wheels).
+    ndkVersion "26.1.10909125"
 
     defaultConfig {
         applicationId "com.ayat.glory.terminal"
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName "1.1"
+        versionCode 3
+        versionName "1.2"
 
         ndk {
-            abiFilters "arm64-v8a", "armeabi-v7a"
+            abiFilters "arm64-v8a"
         }
     }
 
     python {
         version "3.11"
-        // Only deps from AYAT GLORY A/requirements.txt with Android wheels.
-        // aiohttp omitted: no Android wheel; add back only if import fails.
+        // Lean set: only packages with Android wheels in Chaquopy's repo.
+        // aiohttp / google-play-scraper / protobuf-decoder dropped for now;
+        // add back one by one only if main.py actually imports them.
         pip {
             install "requests"
             install "urllib3"
             install "httpx"
             install "pycryptodome"
             install "protobuf"
-            install "protobuf-decoder"
-            install "google-play-scraper"
             install "colorama"
         }
     }
@@ -61,5 +62,5 @@ android {
 }
 
 dependencies {
-    implementation "com.chaquo.python:chaquopy:16.1.0"
+    implementation "com.chaquo.python:chaquopy:16.0.0"
 }
