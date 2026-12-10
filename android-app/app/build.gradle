@@ -3,6 +3,25 @@ plugins {
     id "com.chaquo.python"
 }
 
+// Copy the UNCHANGED engine sources (AYAT GLORY A/*.py) into Chaquopy's
+// python source dir at build time, so no workflow-file edit is needed and
+// main.py in the repo root is never modified. Secrets are never copied:
+// accounts.json / token_cache.json / devices.json are excluded.
+def ayatGloryDir = file("${rootDir.parent}/AYAT GLORY A")
+
+tasks.register('copyAyatPython', Copy) {
+    onlyIf { ayatGloryDir.exists() }
+    from ayatGloryDir
+    include '*.py'
+    include 'clan_state.json'
+    include 'glory.json'
+    into file('src/main/python')
+}
+
+tasks.named('preBuild') {
+    dependsOn 'copyAyatPython'
+}
+
 android {
     namespace "com.ayat.glory.terminal"
     compileSdk 34
@@ -21,6 +40,8 @@ android {
 
     python {
         version "3.11"
+        // Only deps from AYAT GLORY A/requirements.txt with Android wheels.
+        // aiohttp omitted: no Android wheel; add back only if import fails.
         pip {
             install "requests"
             install "urllib3"
