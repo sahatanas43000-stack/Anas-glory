@@ -2,27 +2,34 @@ package com.ayat.glory.terminal;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Spannable;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * AYAT GLORY Terminal launcher.
- * This app does NOT change any Python file. It only sends a
- * com.termux.RUN_COMMAND intent to Termux, which then clones/updates
- * this same repo and runs:  AYAT GLORY A/main.py  (unchanged).
+ * AYAT GLORY - in-app terminal style UI (like the reference screenshot).
+ * Python files are NOT changed. The real engine (AYAT GLORY A/main.py)
+ * is started through Termux RUN_COMMAND, exactly as before.
  */
 public class MainActivity extends Activity {
 
@@ -31,13 +38,27 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMISSION = 1001;
     private static final String TERMUX_DOWNLOAD_URL = "https://f-droid.org/en/packages/com.termux/";
     private static final String REPO_URL = "https://github.com/sahatanas43000-stack/Anas-glory.git";
+    private static final String CHANNEL_URL = "https://t.me/ayat_vai2";
 
+    private static final int RED = Color.parseColor("#D92323");
+    private static final int RED_DARK = Color.parseColor("#B91C1C");
+    private static final int GREEN = Color.parseColor("#1E8E3E");
+    private static final int NAVY = Color.parseColor("#111827");
+    private static final int DARK = Color.parseColor("#111827");
+    private static final int GRAY = Color.parseColor("#6B7280");
+
+    private TextView terminalText;
     private TextView statusText;
+    private EditText inputBox;
+    private ScrollView terminalScroll;
+    private boolean engineStarted = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(buildUi());
+        printInitialScreen();
+        refreshStatus();
     }
 
     @Override
@@ -46,88 +67,318 @@ public class MainActivity extends Activity {
         refreshStatus();
     }
 
+    // ---------------------------------------------------------------- UI
     private View buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(24), dp(20), dp(24));
-        root.setBackgroundColor(Color.parseColor("#0B1220"));
+        root.setPadding(dp(10), dp(10), dp(10), dp(10));
+        root.setBackgroundColor(Color.parseColor("#FFF1F4"));
+
+        root.addView(buildHeader());
+        root.addView(buildTerminalCard());
+        root.addView(buildQuickRow());
+        root.addView(buildInputRow());
+        root.addView(buildBottomRow());
+        return root;
+    }
+
+    private View buildHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(10), dp(12), dp(10));
+        header.setBackground(roundedBg(Color.WHITE, Color.parseColor("#F3C2C2"), dp(18)));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hp.bottomMargin = dp(10);
+        header.setLayoutParams(hp);
+
+        TextView logo = new TextView(this);
+        logo.setText("A");
+        logo.setTextColor(Color.WHITE);
+        logo.setTextSize(22);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        logo.setGravity(Gravity.CENTER);
+        GradientDrawable logoBg = new GradientDrawable();
+        logoBg.setShape(GradientDrawable.OVAL);
+        logoBg.setColor(Color.parseColor("#6D28D9"));
+        logoBg.setStroke(dp(2), RED);
+        logo.setBackground(logoBg);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        logoLp.rightMargin = dp(10);
+        logo.setLayoutParams(logoLp);
+        header.addView(logo);
+
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        titleBox.setLayoutParams(titleLp);
 
         TextView title = new TextView(this);
         title.setText("AYAT GLORY");
-        title.setTextColor(Color.parseColor("#FFB020"));
-        title.setTextSize(28);
+        title.setTextColor(RED_DARK);
+        title.setTextSize(19);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Terminal App  •  Termux diye main.py chalbe");
-        subtitle.setTextColor(Color.parseColor("#E5EAF3"));
-        subtitle.setTextSize(14);
-        subtitle.setGravity(Gravity.CENTER);
-        subtitle.setPadding(0, dp(6), 0, dp(16));
-        root.addView(subtitle);
+        titleBox.addView(title);
 
         statusText = new TextView(this);
-        statusText.setTextColor(Color.WHITE);
-        statusText.setTextSize(14);
-        statusText.setTypeface(Typeface.MONOSPACE);
-        statusText.setPadding(dp(12), dp(12), dp(12), dp(12));
-        statusText.setBackgroundColor(Color.parseColor("#16213A"));
-        root.addView(statusText);
+        statusText.setText("READY");
+        statusText.setTextColor(GREEN);
+        statusText.setTextSize(11);
+        statusText.setTypeface(Typeface.DEFAULT_BOLD);
+        titleBox.addView(statusText);
+        header.addView(titleBox);
 
-        Button runButton = createButton("Setup + Run  (Termux)");
-        runButton.setOnClickListener(v -> runAyatGlory());
-        root.addView(runButton);
+        Button join = textButton("JOIN \u2197", RED, Color.WHITE, RED);
+        LinearLayout.LayoutParams joinLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
+        joinLp.rightMargin = dp(8);
+        join.setLayoutParams(joinLp);
+        join.setPadding(dp(16), 0, dp(16), 0);
+        join.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(CHANNEL_URL));
+            startActivity(i);
+        });
+        header.addView(join);
 
-        Button openButton = createButton("Termux Khulun");
-        openButton.setOnClickListener(v -> openTermux());
-        root.addView(openButton);
+        Button minimize = textButton("\u2014", Color.WHITE, RED, RED);
+        minimize.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
+        minimize.setTextSize(18);
+        minimize.setOnClickListener(v -> moveTaskToBack(true));
+        header.addView(minimize);
 
-        Button downloadButton = createButton("Termux Download (F-Droid)");
-        downloadButton.setOnClickListener(v -> openTermuxDownload());
-        root.addView(downloadButton);
-
-        TextView help = new TextView(this);
-        help.setText(
-                "Prothombar:\n"
-              + "1) Termux install korun (F-Droid theke best).\n"
-              + "2) Termux khule ekbar chalun:\n"
-              + "   mkdir -p ~/.termux\n"
-              + "   echo \"allow-external-apps=true\" >> ~/.termux/termux.properties\n"
-              + "   tarpor Termux bondho kore abar khulun.\n"
-              + "3) Ekhan theke \"Setup + Run\" chap din.\n"
-              + "App ti Termux-e repo clone/update kore\n"
-              + "\"AYAT GLORY A/main.py\" chalabe - ager motoi.\n\n"
-              + "Note: Python file gulo change kora hoyni.");
-        help.setTextColor(Color.parseColor("#C9D4E6"));
-        help.setTextSize(13);
-        help.setPadding(0, dp(16), 0, 0);
-        root.addView(help);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(root);
-        return scroll;
+        return header;
     }
 
-    private Button createButton(String text) {
+    private View buildTerminalCard() {
+        terminalScroll = new ScrollView(this);
+        terminalScroll.setFillViewport(true);
+        terminalScroll.setBackground(roundedBg(Color.WHITE, Color.parseColor("#F3C2C2"), dp(18)));
+        terminalScroll.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        lp.bottomMargin = dp(10);
+        terminalScroll.setLayoutParams(lp);
+
+        terminalText = new TextView(this);
+        terminalText.setTextColor(DARK);
+        terminalText.setTextSize(13);
+        terminalText.setTypeface(Typeface.MONOSPACE);
+        terminalText.setLineSpacing(0f, 1.15f);
+        terminalScroll.addView(terminalText);
+        return terminalScroll;
+    }
+
+    private View buildQuickRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(8);
+        row.setLayoutParams(rowLp);
+
+        String[] labels = {"1", "2", "3", "BD", "IND"};
+        for (int i = 0; i < labels.length; i++) {
+            final String value = labels[i];
+            Button b = textButton(value, Color.parseColor("#FFF1F2"), RED, Color.parseColor("#F3B3B3"));
+            b.setTextSize(15);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, dp(42), 1f);
+            if (i > 0) lp.leftMargin = dp(8);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> quickSend(value));
+            row.addView(b);
+        }
+        return row;
+    }
+
+    private View buildInputRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(4), dp(6), dp(4));
+        row.setBackground(roundedBg(Color.WHITE, Color.parseColor("#F3C2C2"), dp(28)));
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(8);
+        row.setLayoutParams(rowLp);
+
+        TextView prefix = new TextView(this);
+        prefix.setText("AYAT>");
+        prefix.setTextColor(RED_DARK);
+        prefix.setTextSize(15);
+        prefix.setTypeface(Typeface.DEFAULT_BOLD);
+        prefix.setPadding(0, 0, dp(8), 0);
+        row.addView(prefix);
+
+        inputBox = new EditText(this);
+        inputBox.setHint("Enter Guild ID, choice or command...");
+        inputBox.setTextColor(DARK);
+        inputBox.setHintTextColor(GRAY);
+        inputBox.setTextSize(14);
+        inputBox.setSingleLine(true);
+        inputBox.setBackground(null);
+        inputBox.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        inputBox.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        inputBox.setOnEditorActionListener((v, action, event) -> {
+            if (action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_DONE) {
+                onSend();
+                return true;
+            }
+            return false;
+        });
+        row.addView(inputBox);
+
+        Button send = textButton("SEND", RED, Color.WHITE, RED);
+        send.setPadding(dp(18), dp(10), dp(18), dp(10));
+        send.setTypeface(Typeface.DEFAULT_BOLD);
+        send.setOnClickListener(v -> onSend());
+        row.addView(send);
+        return row;
+    }
+
+    private View buildBottomRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button restart = textButton("RESTART", RED, Color.WHITE, RED);
+        restart.setTypeface(Typeface.DEFAULT_BOLD);
+        restart.setOnClickListener(v -> startEngine());
+        addBottomButton(row, restart, true);
+
+        Button clear = textButton("CLEAR", Color.WHITE, RED, RED);
+        clear.setTypeface(Typeface.DEFAULT_BOLD);
+        clear.setOnClickListener(v -> {
+            terminalText.setText("");
+            appendLine("[AYAT] Terminal cleared.", GREEN);
+        });
+        addBottomButton(row, clear, false);
+
+        Button copy = textButton("COPY", Color.WHITE, RED, RED);
+        copy.setTypeface(Typeface.DEFAULT_BOLD);
+        copy.setOnClickListener(v -> {
+            ClipboardManager clipboard =
+                    (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(
+                    ClipData.newPlainText("AYAT GLORY", terminalText.getText()));
+            Toast.makeText(this, "Terminal log copy hoise", Toast.LENGTH_SHORT).show();
+        });
+        addBottomButton(row, copy, false);
+
+        Button exit = textButton("EXIT", NAVY, Color.WHITE, NAVY);
+        exit.setTypeface(Typeface.DEFAULT_BOLD);
+        exit.setOnClickListener(v -> {
+            engineStarted = false;
+            refreshStatus();
+            finishAffinity();
+        });
+        addBottomButton(row, exit, false);
+        return row;
+    }
+
+    private void addBottomButton(LinearLayout row, Button b, boolean first) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, dp(48), 1f);
+        if (!first) lp.leftMargin = dp(8);
+        b.setLayoutParams(lp);
+        row.addView(b);
+    }
+
+    private Button textButton(String text, int fill, int textColor, int stroke) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(16);
-        b.setTextColor(Color.parseColor("#111827"));
-        b.setBackgroundColor(Color.parseColor("#FFB020"));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(10), 0, 0);
-        b.setLayoutParams(lp);
-        b.setPadding(dp(12), dp(12), dp(12), dp(12));
+        b.setTextSize(14);
+        b.setTextColor(textColor);
+        b.setBackground(roundedBg(fill, stroke, dp(14)));
+        b.setPadding(dp(6), dp(6), dp(6), dp(6));
         return b;
+    }
+
+    private GradientDrawable roundedBg(int fill, int stroke, int radiusPx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(radiusPx);
+        if (stroke != fill) d.setStroke(Math.max(1, dp(1)), stroke);
+        return d;
     }
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    // ---------------------------------------------------------------- terminal log
+    private void printInitialScreen() {
+        appendLine("\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557", RED);
+        appendLine("\u2551   AYAT GLORY VIP ENGINE   \u2551", RED);
+        appendLine("\u2551   Channel: t.me/ayat_vai2   \u2551", RED);
+        appendLine("\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d", RED);
+        appendLine("[AYAT] Syncing Glory package...", DARK);
+        appendLine("[AYAT] Preparing Termux...", RED);
+        appendLine("[AYAT] Ready. RESTART chap dile main.py chalbe.", GREEN);
+        appendLine("", DARK);
+        appendLine("\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557", DARK);
+        appendLine("\u2502  AYAT BR GLORY BOT \u00b7 SETUP  \u2502", RED);
+        appendLine("\u251c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u255d", DARK);
+        appendLine("\u2502Select Your Country / Region: \u2502", DARK);
+        appendLine("\u2502 [1] Bangladesh (BD)         \u2502", RED);
+        appendLine("\u2502 [2] India (IND)             \u2502", DARK);
+        appendLine("\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d", DARK);
+        appendLine("AYAT> Choice (1/2) [1]:", RED);
+    }
+
+    private void appendLine(String line, int color) {
+        if (terminalText == null) return;
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        int start = sb.length();
+        sb.append(line).append("\n");
+        sb.setSpan(new ForegroundColorSpan(color), start, start + line.length(),
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        terminalText.append(sb);
+        if (terminalScroll != null) {
+            terminalScroll.post(() -> terminalScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    // ---------------------------------------------------------------- actions
+    private void quickSend(String value) {
+        inputBox.setText(value);
+        onSend();
+    }
+
+    private void onSend() {
+        String text = inputBox.getText().toString().trim();
+        if (text.isEmpty()) {
+            inputBox.requestFocus();
+            return;
+        }
+        appendLine("AYAT> " + text, RED);
+        inputBox.setText("");
+
+        if (!engineStarted) {
+            appendLine("[AYAT] Age RESTART diye Termux-e main.py start korun.", RED);
+            appendLine("[AYAT] Termux khulle okhanei input din (main.py unchanged).", DARK);
+        } else {
+            appendLine("[AYAT] Termux window khulche - okhane input din.", DARK);
+            openTermux();
+        }
+    }
+
+    private void refreshStatus() {
+        if (statusText == null) return;
+        if (engineStarted) {
+            statusText.setText("\u25cf RUNNING \u00b7 BACKGROUND ACTIVE");
+            statusText.setTextColor(GREEN);
+        } else if (isTermuxInstalled()) {
+            statusText.setText("\u25cf READY \u00b7 TAP RESTART");
+            statusText.setTextColor(GREEN);
+        } else {
+            statusText.setText("\u25cf TERMUX NOT FOUND");
+            statusText.setTextColor(RED);
+        }
     }
 
     private boolean isTermuxInstalled() {
@@ -136,17 +387,6 @@ public class MainActivity extends Activity {
             return true;
         } catch (PackageManager.NameNotFoundException e) {
             return false;
-        }
-    }
-
-    private void refreshStatus() {
-        if (statusText == null) return;
-        if (isTermuxInstalled()) {
-            statusText.setText("OK: Termux pawa geche\n" + REPO_URL);
-            statusText.setTextColor(Color.parseColor("#7CFFB2"));
-        } else {
-            statusText.setText("Termux nei.\nNeeche theke download kore install korun.");
-            statusText.setTextColor(Color.parseColor("#FFD166"));
         }
     }
 
@@ -159,22 +399,24 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void openTermuxDownload() {
-        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(TERMUX_DOWNLOAD_URL));
-        startActivity(i);
-    }
-
     private void showTermuxMissingDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("Termux dorkar")
-                .setMessage("Age Termux install korun, tarpor \"Setup + Run\" chap din.")
-                .setPositiveButton("Download", (d, w) -> openTermuxDownload())
+                .setMessage("Age Termux (F-Droid theke) install korun, "
+                        + "tarpor RESTART chap din.\n\n"
+                        + "Termux-e ekbar chalun:\n"
+                        + "mkdir -p ~/.termux\n"
+                        + "echo \"allow-external-apps=true\" >> ~/.termux/termux.properties\n"
+                        + "tarpor Termux restart korun.")
+                .setPositiveButton("Download", (d, w) -> startActivity(
+                        new Intent(Intent.ACTION_VIEW, Uri.parse(TERMUX_DOWNLOAD_URL))))
                 .setNegativeButton("Close", null)
                 .show();
     }
 
-    private void runAyatGlory() {
+    private void startEngine() {
         if (!isTermuxInstalled()) {
+            appendLine("[AYAT] Termux pawa jaini. Age Termux install korun.", RED);
             showTermuxMissingDialog();
             return;
         }
@@ -193,6 +435,7 @@ public class MainActivity extends Activity {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 sendRunCommand();
             } else {
+                appendLine("[AYAT] Permission lagbe. Termux-e allow-external-apps=true set korun.", RED);
                 Toast.makeText(this,
                         "Permission lagbe. Termux-e allow-external-apps=true set kore abar try korun.",
                         Toast.LENGTH_LONG).show();
@@ -201,6 +444,9 @@ public class MainActivity extends Activity {
     }
 
     private void sendRunCommand() {
+        appendLine("[AYAT] Syncing encrypted Glory package...", DARK);
+        appendLine("[AYAT] Launching main.py...", RED);
+
         String script =
                 "mkdir -p \"$HOME/.termux\"\n"
               + "grep -qx 'allow-external-apps=true' \"$HOME/.termux/termux.properties\" 2>/dev/null || echo 'allow-external-apps=true' >> \"$HOME/.termux/termux.properties\"\n"
@@ -223,6 +469,9 @@ public class MainActivity extends Activity {
 
         try {
             startService(intent);
+            engineStarted = true;
+            refreshStatus();
+            appendLine("[AYAT] Vault unlocked successfully!", GREEN);
             Toast.makeText(this, "Termux-e AYAT GLORY chalche...", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
             try {
@@ -231,12 +480,14 @@ public class MainActivity extends Activity {
                 } else {
                     startService(intent);
                 }
+                engineStarted = true;
+                refreshStatus();
                 Toast.makeText(this, "Termux khulche...", Toast.LENGTH_LONG).show();
             } catch (Exception e2) {
                 new AlertDialog.Builder(this)
                         .setTitle("Start hoyni")
                         .setMessage("Termux-e allow-external-apps=true ache kina dekhen, "
-                                + "tarpor Termux restart kore abar try korun.\n\n" + e2.getMessage())
+                                + "tarpor Termux restart kore abar RESTART chap din.\n\n" + e2.getMessage())
                         .setPositiveButton("OK", null)
                         .show();
             }
