@@ -2448,7 +2448,7 @@ async def build_hello_packet(text, key, layout):
     data = text.encode("utf-8")
     if len(data) > 25:
         raise ValueError("too long")
-    content = b"���" + data + b"�" * (29 - 4 - len(data))
+    content = b"\x10\x00\x00\x00" + data + b"\x00" * (29 - 4 - len(data))
     k = key[0] if key else 10
     v80 = ((k << 8) | k) & 0xFFFF
     layout = [int(c) for c in str(layout).strip()] if isinstance(layout, str) else list(layout)
