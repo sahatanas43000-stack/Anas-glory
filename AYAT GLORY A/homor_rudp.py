@@ -1,6 +1,6 @@
 import auto_deps  # Auto-install & bypass missing modules
 # ============================================================
-# AYAT  —  homor_rudp.py  (ALL BUGS FIXED)
+# ANAS  —  homor_rudp.py  (ALL BUGS FIXED)
 # TEA-CBC + USE_ACTIVE_SKILL (cmd 248) + role equip
 # ============================================================
 import asyncio
