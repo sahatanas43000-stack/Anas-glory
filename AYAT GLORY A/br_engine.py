@@ -2387,7 +2387,7 @@ async def tea_cbc_decrypt(body, key_bytes):
 
 async def build_padded(content):
     pad_len = (8 - (len(content) + 10) % 8) % 8
-    return bytes([pad_len, 0, 0]) + b"\\x00" * pad_len + content + b"\\x00" * 7
+    return bytes([pad_len, 0, 0]) + b"\x00" * pad_len + content + b"\x00" * 7
 
 
 async def encode_header(layout, so, cmd, oid, flags, length, k, v80):
