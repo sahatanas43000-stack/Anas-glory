@@ -1,4 +1,3 @@
-
 plugins {
     id "com.android.application"
     id "com.chaquo.python"
@@ -18,8 +17,15 @@ tasks.register('copyAyatPython', Copy) {
     into file('src/main/python')
 }
 
+// Ensure Python files are copied before Chaquopy merges Python sources.
+tasks.matching {
+    it.name == 'mergeDebugPythonSources'
+}.configureEach {
+    dependsOn tasks.named('copyAyatPython')
+}
+
 tasks.named('preBuild') {
-    dependsOn 'copyAyatPython'
+    dependsOn tasks.named('copyAyatPython')
 }
 
 android {
