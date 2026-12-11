@@ -315,16 +315,6 @@ public class MainActivity extends Activity {
         titleBox.addView(statusText);
         header.addView(titleBox);
 
-        Button join = textButton("JOIN \u2197", RED, Color.WHITE, RED);
-        LinearLayout.LayoutParams joinLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
-        joinLp.rightMargin = dp(8);
-        join.setLayoutParams(joinLp);
-        join.setPadding(dp(16), 0, dp(16), 0);
-        join.setOnClickListener(v -> startActivity(
-                new Intent(Intent.ACTION_VIEW, Uri.parse(CHANNEL_URL))));
-        header.addView(join);
-
         Button minimize = textButton("\u2014", Color.WHITE, RED, RED);
         minimize.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
         minimize.setTextSize(18);
