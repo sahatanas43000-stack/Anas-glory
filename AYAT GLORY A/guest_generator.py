@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import auto_deps  # Auto-install & bypass missing modules
 """
 ANAS BR RANK GLORY — Non-Active & Fast Guest Account Generator
 Integrated from Guest Generator reference for ANAS Web System.
@@ -64,7 +63,6 @@ class Config:
     BRAND = "ANAS"
     PASSWORD_PREFIX = "ANAS"
     NICK_PREFIX = "ANAS"
-    PROFILE_BIO = "[00CFFF]Dev by ANAS"
 
 
 # Regional IP pools for authentic MajorLogin registration
@@ -847,7 +845,7 @@ class AccountGenerator:
                         "password_source": "custom" if custom_password else "generated",
                         "level": level,
                         "exp": exp,
-                        "bio": Config.PROFILE_BIO,
+                        "bio": "TELEGRAM @RupamCheatX",
                         "bio_status": True,
                     }
                 else:
@@ -872,7 +870,7 @@ class AccountGenerator:
                         "password_source": "custom" if custom_password else "generated",
                         "level": 1,
                         "exp": 0,
-                        "bio": Config.PROFILE_BIO,
+                        "bio": "TELEGRAM @RupamCheatX",
                         "bio_status": True,
                     }
 
