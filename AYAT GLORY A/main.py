@@ -2355,7 +2355,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 clan_id=str(clan_id),
             )
             bot_state.update_status(acc_id_s, "CONNECTING", 0)
-            task = asyncio.create_task(br_engine.account_loop_guest(
+            task = asyncio.create_task(account_loop_guest(
                 uid_s, a["password"],
                 region_override=region, clan_override=clan_id,
                 group_id=gid
@@ -2523,7 +2523,7 @@ async def api_account_add(request):
         pwd = str(body.get("password", "")).strip()
         if not uid or not pwd:
             return aiohttp.web.json_response({"status": "error", "error": "UID and password required"})
-        task = asyncio.create_task(br_engine.account_loop_guest(uid, pwd))
+        task = asyncio.create_task(account_loop_guest(uid, pwd))
         bot_state.account_workers[uid] = task
         return aiohttp.web.json_response({"status": "ok"})
     except Exception as e:
@@ -2628,7 +2628,7 @@ async def api_account_restart(request):
             launch_uid = str(cred.get("auth_uid") or cred.get("uid") or launch_uid)
             reg = reg or cred.get("region")
         if pwd:
-            task = asyncio.create_task(br_engine.account_loop_guest(
+            task = asyncio.create_task(account_loop_guest(
                 launch_uid, pwd, region_override=reg, clan_override=clan, group_id=gid
             ))
             bot_state.account_workers[launch_uid] = task
@@ -3302,7 +3302,7 @@ async def _load_and_start_existing_bots() -> int:
                     )
                     bot_state.update_status(str(cached_entry["account_id"]), "CONNECTING", 0)
 
-                    task = asyncio.create_task(br_engine.account_loop_guest(
+                    task = asyncio.create_task(account_loop_guest(
                         uid, pwd, region_override=reg, clan_override=clan, group_id=gid
                     ))
                     bot_state.account_workers[uid] = task
@@ -3326,7 +3326,7 @@ async def _load_and_start_existing_bots() -> int:
                     reg = str(a.get("region") or "BD").upper()
                     clan = str(a.get("clan_id") or "").strip()
                     gid = f"squad_{(idx // 4) + 1}"
-                    task = asyncio.create_task(br_engine.account_loop_guest(
+                    task = asyncio.create_task(account_loop_guest(
                         uid, pwd, region_override=reg, clan_override=clan or None, group_id=gid
                     ))
                     bot_state.account_workers[uid] = task
@@ -4236,7 +4236,7 @@ async def main():
                 group_id=gid, clan_id=fallback_clan or "",
             )
             bot_state.update_status(acc_id, "CONNECTING", 0)
-            task = asyncio.create_task(br_engine.account_loop_guest(
+            task = asyncio.create_task(account_loop_guest(
                 uid, password, region_override=region,
                 clan_override=fallback_clan, group_id=gid
             ))
