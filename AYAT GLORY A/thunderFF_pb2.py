@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AYAT — thunderFF_pb2 Protocol Buffer Module (auto-generated)."""
+"""ANAS — thunderFF_pb2 Protocol Buffer Module (auto-generated)."""
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
