@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private final java.util.ArrayList<Integer> pendingColors = new java.util.ArrayList<>();
     private int currentTermColor = TERM_WHITE;
     private boolean boldTermText = false;
+    private String escapeCarry = "";
 
     private TextView terminalText;
     private TextView statusText;
@@ -91,27 +92,67 @@ public class MainActivity extends Activity {
 
     private void appendRaw(String text) {
         if (terminalText == null || text == null || text.isEmpty()) return;
+
+        // Keep an incomplete ANSI escape sequence until the next poll delivers its remainder.
+        String input = escapeCarry + text;
+        escapeCarry = "";
         int i = 0;
-        while (i < text.length()) {
-            char ch = text.charAt(i);
-            if (ch == 27 && i + 1 < text.length() && text.charAt(i + 1) == '[') {
-                int end = i + 2;
-                while (end < text.length() && !(text.charAt(end) >= '@' && text.charAt(end) <= '~')) end++;
-                if (end >= text.length()) break;
-                handleTerminalEscape(text.substring(i + 2, end), text.charAt(end));
-                i = end + 1; continue;
-            }
-            if (ch == '\\r') {
-                if (i + 1 < text.length() && text.charAt(i + 1) == '\\n') { flushPendingLine(); i += 2; }
-                else { pendingLine.setLength(0); pendingColors.clear(); i++; }
+
+        while (i < input.length()) {
+            char ch = input.charAt(i);
+
+            if (ch == 27) {
+                if (i + 1 >= input.length()) {
+                    escapeCarry = input.substring(i);
+                    break;
+                }
+                if (input.charAt(i + 1) == '[') {
+                    int end = i + 2;
+                    while (end < input.length()
+                            && !(input.charAt(end) >= '@' && input.charAt(end) <= '~')) {
+                        end++;
+                    }
+                    if (end >= input.length()) {
+                        escapeCarry = input.substring(i);
+                        break;
+                    }
+                    handleTerminalEscape(input.substring(i + 2, end), input.charAt(end));
+                    i = end + 1;
+                    continue;
+                }
+                // Ignore unsupported one-character terminal escapes safely.
+                i += 2;
                 continue;
             }
-            if (ch == '\\n') { flushPendingLine(); i++; continue; }
-            if (ch == '\\b') {
-                if (pendingLine.length() > 0) { pendingLine.setLength(pendingLine.length()-1); pendingColors.remove(pendingColors.size()-1); }
-                i++; continue;
+
+            if (ch == '\r') {
+                if (i + 1 < input.length() && input.charAt(i + 1) == '\n') {
+                    flushPendingLine();
+                    i += 2;
+                } else {
+                    pendingLine.setLength(0);
+                    pendingColors.clear();
+                    i++;
+                }
+                continue;
             }
-            if (ch == '\\t' || ch >= 32) { pendingLine.append(ch); pendingColors.add(currentTermColor); }
+            if (ch == '\n') {
+                flushPendingLine();
+                i++;
+                continue;
+            }
+            if (ch == '\b') {
+                if (pendingLine.length() > 0) {
+                    pendingLine.setLength(pendingLine.length() - 1);
+                    pendingColors.remove(pendingColors.size() - 1);
+                }
+                i++;
+                continue;
+            }
+            if (ch == '\t' || ch >= 32) {
+                pendingLine.append(ch);
+                pendingColors.add(currentTermColor);
+            }
             i++;
         }
     }
@@ -174,7 +215,7 @@ public class MainActivity extends Activity {
             wasAtBottom = terminalScroll.getScrollY() >= range - dp(32);
         }
         terminalText.append(line);
-        terminalText.append("\\n");
+        terminalText.append("\n");
         if (terminalScroll != null && wasAtBottom) terminalScroll.post(() -> terminalScroll.fullScroll(View.FOCUS_DOWN));
     }
 
