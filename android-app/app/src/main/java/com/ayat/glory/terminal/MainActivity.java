@@ -29,7 +29,7 @@ import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 
 /**
- * AYAT GLORY - in-app terminal. Python (AYAT GLORY A/main.py) runs INSIDE
+ * ANAS GLORY - in-app terminal. Python (ANAS GLORY A/main.py) runs INSIDE
  * this APK via Chaquopy - no Termux window. main.py source is NOT changed.
  */
 public class MainActivity extends Activity {
@@ -485,8 +485,8 @@ public class MainActivity extends Activity {
         appendLine("\u2551   ANAS GLORY ENGINE   \u2551", RED);
         appendLine("\u2551      \u2551", RED);
         appendLine("\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d", RED);
-        appendLine("[AYAT] Python engine runs inside this app.", TERM_MUTED);
-        appendLine("[AYAT] Press RESTART to start main.py.", TERM_GREEN);
+        appendLine("[ANAS] Python engine runs inside this app.", TERM_MUTED);
+        appendLine("[ANAS] Press RESTART to start main.py.", TERM_GREEN);
         appendLine("", DARK);
     }
 
@@ -529,13 +529,13 @@ public class MainActivity extends Activity {
         appendLine("~ $ " + text, TERM_GREEN);
         inputBox.setText("");
         if (bridge == null || !engineStarted) {
-            appendLine("[AYAT] Age RESTART chap din, tarpor input din.", RED);
+            appendLine("[ANAS] Age RESTART chap din, tarpor input din.", RED);
             return;
         }
         try {
             bridge.callAttr("push_input", text);
         } catch (Exception e) {
-            appendLine("[AYAT] Input pathate parini: " + e.getMessage(), RED);
+            appendLine("[ANAS] Input pathate parini: " + e.getMessage(), RED);
         }
     }
 
@@ -561,10 +561,10 @@ public class MainActivity extends Activity {
             String result = bridge.callAttr("start", getFilesDir().getAbsolutePath()).toString();
             engineStarted = true;
             refreshStatus();
-            appendLine("[AYAT] main.py start hoise (" + result + ") - ekhanei output dekhabe.", GREEN);
+            appendLine("[ANAS] main.py start hoise (" + result + ") - ekhanei output dekhabe.", GREEN);
             Toast.makeText(this, "ANAS GLORY app-er vitorei chalche", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            appendLine("[AYAT] Start hoyni: " + e.getMessage(), RED);
+            appendLine("[ANAS] Start hoyni: " + e.getMessage(), RED);
             Toast.makeText(this, "Start hoyni: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
