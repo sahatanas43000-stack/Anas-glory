@@ -24,6 +24,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.regex.Pattern;
+
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -42,6 +44,12 @@ public class MainActivity extends Activity {
     private static final int NAVY = Color.parseColor("#111827");
     private static final int DARK = Color.parseColor("#111827");
     private static final int GRAY = Color.parseColor("#6B7280");
+
+    // ANSI sequences are not rendered by Android TextView.
+    private static final Pattern ANSI_CSI = Pattern.compile(
+            "(?:\\u001B|\\u009B)?\\[[0-?]*[ -/]*[A-Za-z]");
+    private static final Pattern ANSI_OSC = Pattern.compile(
+            "\\u001B\\][^\\u0007]*(?:\\u0007|\\u001B\\\\)");
 
     private TextView terminalText;
     private TextView statusText;
@@ -79,7 +87,20 @@ public class MainActivity extends Activity {
 
     private void appendRaw(String text) {
         if (terminalText == null || text == null || text.isEmpty()) return;
-        for (String line : text.split("\n", -1)) appendLine(line, DARK);
+
+        // TextView cannot interpret terminal ANSI color/cursor sequences.
+        // Remove both normal escape sequences and damaged sequences where
+        // the ESC byte was lost but the visible "[...m" text remains.
+        String clean = ANSI_OSC.matcher(text).replaceAll("");
+        clean = ANSI_CSI.matcher(clean).replaceAll("");
+
+        // Keep output readable when scripts use terminal carriage returns.
+        clean = clean.replace("\r\n", "\n").replace('\r', '\n').replace("\b", "");
+        clean = clean.replaceAll("[\\p{Cc}&&[^\\n\\t]]", "");
+
+        for (String line : clean.split("\n", -1)) {
+            if (!line.isEmpty()) appendLine(line, DARK);
+        }
     }
 
     private View buildUi() {
