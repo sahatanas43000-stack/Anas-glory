@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AYAT Auto-Dependency Installer & Bypass Engine
+ANAS Auto-Dependency Installer & Bypass Engine
 - Detects Termux / Linux / Windows automatically
 - Installs prebuilt packages via `pkg install` on Termux first (avoids C-compile errors)
 - Installs remaining packages via `pip install --prefer-binary`
