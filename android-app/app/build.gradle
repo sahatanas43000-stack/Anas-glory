@@ -78,6 +78,7 @@ chaquopy {
 
         pip {
             install "requests"
+            install "aiohttp"
             install "colorama"
             install "pycryptodome"
             install "protobuf==7.35.1"
