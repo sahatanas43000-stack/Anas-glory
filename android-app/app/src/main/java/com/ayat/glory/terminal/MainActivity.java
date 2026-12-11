@@ -323,13 +323,24 @@ public class MainActivity extends Activity {
 
     private void appendLine(String line, int color) {
         if (terminalText == null) return;
+
+        // Follow new output only when the user is already at the bottom.
+        // If they have scrolled up to read older logs, keep their position.
+        boolean wasAtBottom = true;
+        if (terminalScroll != null && terminalScroll.getChildCount() > 0) {
+            View content = terminalScroll.getChildAt(0);
+            int scrollRange = Math.max(0, content.getHeight() - terminalScroll.getHeight());
+            wasAtBottom = terminalScroll.getScrollY() >= scrollRange - dp(32);
+        }
+
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int start = sb.length();
         sb.append(line).append("\n");
         sb.setSpan(new ForegroundColorSpan(color), start, start + line.length(),
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         terminalText.append(sb);
-        if (terminalScroll != null) {
+
+        if (terminalScroll != null && wasAtBottom) {
             terminalScroll.post(() -> terminalScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
