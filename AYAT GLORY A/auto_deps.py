@@ -30,6 +30,14 @@ def _is_termux() -> bool:
     return "com.termux" in prefix or os.path.exists("/data/data/com.termux")
 
 
+def _is_chaquopy() -> bool:
+    """True when running inside the Android app's bundled Chaquopy interpreter."""
+    return callable(getattr(sys, "getandroidapilevel", None)) or (
+        "chaquopy" in str(sys.prefix).lower()
+        or "chaquopy" in str(sys.executable).lower()
+    )
+
+
 def _has_module(mod_name: str) -> bool:
     try:
         return importlib.util.find_spec(mod_name) is not None
@@ -561,7 +569,20 @@ def ensure_all_modules():
     if not missing:
         return
 
-    print("\n  [AYAT AUTO-SETUP] Checking & installing missing modules...", flush=True)
+    print("\n  [AYAT AUTO-SETUP] Checking bundled modules...", flush=True)
+
+    # Chaquopy apps must ship Python packages inside the APK at build time.
+    # Runtime pip is intentionally disabled: it is unreliable on Android and
+    # caused repeated delays every time the user pressed RESTART.
+    if _is_chaquopy():
+        for import_name, pip_name, _, fallback_fn in missing:
+            if fallback_fn is not None:
+                fallback_fn()
+                print(f"  [BYPASS] {pip_name}: packaged fallback enabled", flush=True)
+            else:
+                print(f"  [ERROR] Required module '{pip_name}' is missing from the APK.", flush=True)
+        print("  [AYAT AUTO-SETUP] Android setup check complete (no runtime downloads).\\n", flush=True)
+        return
 
     if _is_termux():
         t_pkgs = []
