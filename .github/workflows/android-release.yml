@@ -28,30 +28,16 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android-app/gradle"
           cp -r gradle/wrapper "$GITHUB_WORKSPACE/android-app/gradle/"
           cp gradlew gradlew.bat "$GITHUB_WORKSPACE/android-app/"
-      - name: Restore release signing key
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/anas-glory-release.jks"
-          echo "ANDROID_VERSION_CODE=$((GITHUB_RUN_NUMBER + 6))" >> "$GITHUB_ENV"
-      - name: Build signed release APK
+      - name: Build APK
         working-directory: android-app
-        env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/anas-glory-release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          echo "ANDROID_VERSION_CODE=$((GITHUB_RUN_NUMBER + 6))" >> "$GITHUB_ENV"
           chmod +x gradlew
-          test -n "$ANDROID_KEYSTORE_PASSWORD"
-          test -n "$ANDROID_KEY_ALIAS"
-          test -n "$ANDROID_KEY_PASSWORD"
-          ./gradlew assembleRelease --stacktrace --no-daemon
+          ./gradlew assembleDebug --stacktrace --no-daemon
       - name: Prepare APK
         run: |
           mkdir -p release-apk
-          cp android-app/app/build/outputs/apk/release/app-release.apk release-apk/Anas-Glory-Terminal.apk
+          cp android-app/app/build/outputs/apk/debug/app-debug.apk release-apk/Anas-Glory-Terminal.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Ayat-Glory-Terminal-APK
@@ -62,7 +48,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: Ayat Glory Terminal ${{ steps.tag.outputs.tag }}
+          name: Anas Glory Terminal ${{ steps.tag.outputs.tag }}
           body: "APK download kore install korun. Termux-e allow-external-apps=true set kore app theke Setup + Run chap din."
           files: release-apk/*.apk
           fail_on_unmatched_files: true
