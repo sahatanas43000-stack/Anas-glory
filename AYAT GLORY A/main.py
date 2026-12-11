@@ -3357,7 +3357,7 @@ def _mini_banner():
         pr = pad_tot - pl
         return f"  {N.CYAN}║{N.R}{' ' * pl}{txt}{' ' * pr}{N.CYAN}║{N.R}"
 
-    top_bar = f" {N.BG_CYAN}{N.B} AYAT {N.R}  {N.ICE}{N.B}BR GLORY ENGINE{N.R}  {N.SLATE}│{N.R}  {N.GOLD}{N.B}★ CDX{N.R}  {N.SLATE}│{N.R}  {N.EMERALD}{RELEASE_VERSION}{N.R} "
+    top_bar = f" {N.BG_CYAN}{N.B} ANAS {N.R}  {N.ICE}{N.B}GLORY ENGINE{N.R}  {N.SLATE}│{N.R}  {N.GOLD}{N.B}★ CDX{N.R}  {N.SLATE}│{N.R}  {N.EMERALD}{RELEASE_VERSION}{N.R} "
 
     # AYAT terminal wordmark (7-row block lettering)
     _font = {
@@ -3379,7 +3379,7 @@ def _mini_banner():
             _line = "  ".join(_font[_ch][_row] for _ch in _word)
             _color = [N.CYAN, N.ICE, N.TEAL, N.EMERALD, N.GOLD, N.GOLD, N.GOLD][_row]
             art.append(f"{_color}{N.B} {_line} {N.R}")
-    sub = f"{N.AMBER}✦{N.R} {N.ICE}AYAT Automation Suite{N.R} {N.SLATE}·{N.R} {N.MINT}BR Squad & Glory Control{N.R} {N.AMBER}✦{N.R}"
+    sub = f"{N.AMBER}✦{N.R} {N.ICE}ANAS GLORY SYSTEM{N.R} {N.SLATE}·{N.R} {N.MINT}BR Squad & Glory Control{N.R} {N.AMBER}✦{N.R}"
     foot = f"{N.SLATE}BD / IND{N.R}  {N.CYAN}◈{N.R}  {N.SLATE}Auto Bio · Banner · Homer{N.R}"
 
     print()
@@ -3391,7 +3391,7 @@ def _mini_banner():
     print(_center(sub))
     print(f"  {N.CYAN}╟{'─' * inner}╢{N.R}")
     print(_center(foot))
-    print(_center(f"{N.CYAN}{N.B}https://t.me/codex_ayat{N.R}"))
+    print(_center(f"{N.CYAN}{N.B}ANDROID EDITION  •  LOCAL CONSOLE{N.R}"))
     print(f"  {N.CYAN}╚{'═' * inner}╝{N.R}")
     print()
 
@@ -4243,7 +4243,7 @@ async def main():
             bot_state.account_workers[uid] = task
             await asyncio.sleep(0.35)
 
-    print_rule("AYAT LIVE FEED · ALL SYSTEMS ONLINE", color=_NEO.EMERALD)
+    print_rule("ANAS LIVE FEED · ALL SYSTEMS ONLINE", color=_NEO.EMERALD)
     try:
         while True:
             await asyncio.sleep(1)
@@ -4258,4 +4258,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        print_warning("AYAT BR System stopped.")
+        print_warning("ANAS GLORY System stopped.")
