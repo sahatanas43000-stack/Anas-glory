@@ -1667,7 +1667,7 @@ def AYAT_br_create_team(key, iv, game_version="1.132.21", region="BD"):
                 4: "vYY]", 6: 12,
                 7: bytes.fromhex(_BRR_14_7),
                 8: str(game_version or "1.132.21"), 9: 6, 10: 1,
-                11: b"" + _BRR_14_11.encode(),
+                11: b"\x03" + _BRR_14_11.encode(),
             },
             19: 329, 21: bytes.fromhex("374f521955"),
             24: OB55_MAP_RESOURCES,
@@ -2483,18 +2483,18 @@ async def reply_for(frame, key, mask, ack_key=0x68, ping_key=0x6D, hello_key=0x5
     typ = await classify(frame)
     if typ == "HELLO":
         if ack_style == "echo":
-            content = frame["content"] if frame["content"] else b"���"
+            content = frame["content"] if frame["content"] else b"\x10\x00\x00\x00"
             return typ, await build_packet(hello_key, nr, 1, 1, None, 1, content, key)
-        return typ, await build_packet(ack_key, nr, 0, 2, None, 1, b"�", key)
+        return typ, await build_packet(ack_key, nr, 0, 2, None, 1, b"\x01\x00", key)
     if typ == "ACK":
-        content = frame["content"] if frame["content"] else b"�"
+        content = frame["content"] if frame["content"] else b"\x01\x00"
         return typ, await build_packet(ack_key, nr, 0, 2, None, 1, content, key)
     if typ == "PING":
         c = frame["content"]
         counter = c[:4] if len(c) >= 4 else c
-        return typ, await build_packet(ping_key, nr, 0, 3, None, 0, counter + b"���", key, encrypted=False)
+        return typ, await build_packet(ping_key, nr, 0, 3, None, 0, counter + b"\x00\x00\x00", key, encrypted=False)
     if typ == "JOIN_MATCH":
-        return typ, await build_packet(ack_key, nr, 0, 2, None, 1, b"�", key)
+        return typ, await build_packet(ack_key, nr, 0, 2, None, 1, b"\x02\x00", key)
     return typ, None
 
 
@@ -2509,7 +2509,7 @@ async def keepalive_ping(sock, ip, port, key_bytes, mask, stop_event):
     while not stop_event.is_set():
         pk = ping_keys[i % len(ping_keys)]
         counter = (int((time.monotonic() - _PROC_T0) * 1000) + 120000) & 0xFFFFFFFF
-        pkt = await build_packet(pk, nr, 0, 3, None, 0, struct.pack("<I", counter) + b"��",
+        pkt = await build_packet(pk, nr, 0, 3, None, 0, struct.pack("<I", counter) + b"\x00\x00",
                                  key_bytes, encrypted=False)
         try:
             await loop.sock_sendto(sock, pkt, (ip, port))
@@ -2625,7 +2625,7 @@ async def build_match_startup_packets(token, udp_key, match_code, account_id, bl
             "00000000000100000000030200"
         )
         + await has_ssan_zig(int(client_launch_ticks))
-        + b"�"
+        + b"\x02\x00"
     )
     mid = bytes.fromhex('0000000001010101030101') + await has_ssan_zig(len(reg)) + reg.encode()
     mid += bytes.fromhex('0001030001000004')
@@ -2779,22 +2779,22 @@ async def build_movement_packet_2001(key_bytes, msg_key, player_state, x, y, z,
                                      tick, counter, move_state, account_uid,
                                      room_code, phase="arena"):
     if phase == "game":
-        TAIL = (b"�" * 7 + b"ÊÕù" + b"þü÷"
-                + b"ôàe÷" + b"��")
+        TAIL = (b"\x00"*7 + b"\x93\xca\xd5\xf9\x0b" + b"\x8e\xfe\xfc\xf7\x0b"
+                + b"\xf4\xe0\xfe\xf7\x03" + b"\x00\x00")
     else:
-        TAIL = (b"�" * 7 + b"½¶áó" + b"�"
-                + b"Ä¶áû" + b"��")
+        TAIL = (b"\x00"*7 + b"\xbd\xb6\xe1\xf3\x03" + b"\x00"
+                + b"\xc4\xb6\xe1\xfb\x0b" + b"\x00\x00")
     body = bytearray()
     body += await uleb_encode(int(account_uid))
     body += await uleb_encode(int(player_state))
     body += await zigzag_encode_signed(int(x))
     body += await zigzag_encode_signed(int(y))
     body += await zigzag_encode_signed(int(z))
-    body += b"�"
+    body += b"\x00"
     body += await uleb_encode(int(move_state))
     body += TAIL
     body += await uleb_encode(int(tick))
-    body += b"���"
+    body += b"\x00\x00\x00"
     body += await uleb_encode(int(counter))
     body = bytes(body)
     k = key_bytes[0]
@@ -3106,9 +3106,9 @@ async def build_player_state_sync_2001(key_bytes, mask, msg_key, slot, pos, stic
     body += await uleb_encode(int(physx_pose))
     for f in facing:
         body += await uleb_encode(float_to_u32(f))
-    body += b"��"
+    body += b"\x00\x00"
     body += await uleb_encode(int(net_tick))
-    body += b"���"
+    body += b"\x00\x00\x00"
     body += await uleb_encode(int(counter_ms))
     body = bytes(body)
 
@@ -3385,7 +3385,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code,
                     thunder_sent = True
                     await asyncio.sleep(bypass_jitter(0.1, 0.05))
                     _, nr = await layouts_from_mask(match_code)
-                    ack = await build_packet(0x68, nr, 0, 2, None, 1, b"�", udp_key_bytes)
+                    ack = await build_packet(0x68, nr, 0, 2, None, 1, b"\x01\x00", udp_key_bytes)
                     await loop.sock_sendto(sock, ack, (rip, port))
                     await asyncio.sleep(bypass_jitter(0.2, 0.05))
                     await loop.sock_sendto(sock, bytes.fromhex(sharma), (rip, port))
@@ -3431,7 +3431,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code,
                         if frame['cmd'] == 101:
                             try:
                                 _, nr = await layouts_from_mask(match_code)
-                                a = await build_packet(0x68, nr, 0, 2, None, 1, b"�", udp_key_bytes)
+                                a = await build_packet(0x68, nr, 0, 2, None, 1, b"\x01\x00", udp_key_bytes)
                                 await loop.sock_sendto(sock, a, saddr)
                             except Exception:
                                 pass
