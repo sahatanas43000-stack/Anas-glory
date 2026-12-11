@@ -28,15 +28,29 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android-app/gradle"
           cp -r gradle/wrapper "$GITHUB_WORKSPACE/android-app/gradle/"
           cp gradlew gradlew.bat "$GITHUB_WORKSPACE/android-app/"
-      - name: Build APK
+      - name: Restore release signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/anas-glory-release.jks"
+      - name: Build signed release APK
         working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/anas-glory-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace --no-daemon
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          ./gradlew assembleRelease --stacktrace --no-daemon
       - name: Prepare APK
         run: |
           mkdir -p release-apk
-          cp android-app/app/build/outputs/apk/debug/app-debug.apk release-apk/Ayat-Glory-Terminal.apk
+          cp android-app/app/build/outputs/apk/release/app-release.apk release-apk/Anas-Glory-Terminal.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Ayat-Glory-Terminal-APK
