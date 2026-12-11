@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-import auto_deps  # Auto-install & bypass missing modules
 # ==============================================================================
-#  ANAS BR RANK GLORY — Master Web System & Core Automation
+#  ANAS,@RupanCheatX BR RANK GLORY — Master Web System & Core Automation
 #  Brand: ANAS | Mode: Battle Royale (BR Rank Glory) | Architecture: AIOHTTP Web
 # ==============================================================================
 
@@ -86,6 +85,7 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 3600
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "ANAS")
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -456,18 +456,319 @@ bot_state = BotState()
 import br_engine
 br_engine.set_bot_state(bot_state)
 
+SQUAD_CONFIGS: Dict[str, dict] = {}
+_WORKER_META: Dict[str, dict] = {}
+_ROTATION_LOCKS: Dict[str, asyncio.Lock] = {}
+_ROTATING_GROUPS: set = set()
 
 
+def _register_worker_meta(auth_uid: str, password: str, region: str, clan_id: Optional[str], group_id: Optional[str]):
+    gid = str(group_id or "default")
+    uid_s = str(auth_uid).strip()
+    reg_s = str(region or "BD").upper()
+    clan_s = str(clan_id or "").strip()
+    cfg = SQUAD_CONFIGS.setdefault(gid, {"region": reg_s, "clan_id": clan_s, "accounts": [], "last_rotate_at": 0.0})
+    if reg_s:
+        cfg["region"] = reg_s
+    if clan_s:
+        cfg["clan_id"] = clan_s
+    if not any(u == uid_s for u, _ in cfg["accounts"]):
+        cfg["accounts"].append((uid_s, str(password)))
+    _WORKER_META[uid_s] = {
+        "uid": uid_s,
+        "password": str(password),
+        "region": reg_s,
+        "clan_id": clan_s,
+        "group_id": gid,
+        "crash_times": [],
+    }
 
-def load_accounts() -> list:
-    if not os.path.exists(ACCOUNTS_FILE):
-        return []
+
+def _remove_accounts_from_json(uids_to_remove: set):
+    if not uids_to_remove or not os.path.exists(ACCOUNTS_FILE):
+        return
     try:
         with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, list) else []
-    except Exception:
-        return []
+            existing = json.load(f) or []
+        if not isinstance(existing, list):
+            return
+        filtered = [a for a in existing if isinstance(a, dict) and str(a.get("uid", "")).strip() not in uids_to_remove]
+        tmp = ACCOUNTS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(filtered, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, ACCOUNTS_FILE)
+    except Exception as e:
+        print_warning(f"Failed pruning old accounts from accounts.json: {e}")
+
+
+async def _create_replacement_accounts_async(region: str, total: int = 4) -> list:
+    loop = asyncio.get_running_loop()
+
+    def _create_sync():
+        vc = _mini_check_version(region)
+        created = []
+        lock = threading.Lock()
+        stop = threading.Event()
+        ctl = {"fails": 0, "cooldown_until": 0.0}
+
+        def _worker():
+            while not stop.is_set():
+                with lock:
+                    if len(created) >= total or ctl["fails"] >= 30:
+                        stop.set()
+                        return
+                    wait_sec = ctl["cooldown_until"] - time.time()
+                if wait_sec > 0:
+                    time.sleep(min(wait_sec, 1.5))
+                    continue
+                res = _mini_register_one(region=region, vc=vc)
+                if isinstance(res, dict):
+                    with lock:
+                        if len(created) < total:
+                            created.append(res)
+                            ctl["fails"] = 0
+                            print_success(f"[ROTATE-GEN {len(created)}/{total}] Created {res['name']} (UID:{res['uid']})")
+                        if len(created) >= total:
+                            stop.set()
+                elif res == "RATE_LIMIT":
+                    with lock:
+                        ctl["cooldown_until"] = max(ctl["cooldown_until"], time.time() + 15.0)
+                        ctl["fails"] += 1
+                else:
+                    with lock:
+                        ctl["fails"] += 1
+                    time.sleep(0.3)
+
+        workers = min(max(1, total), 4)
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_worker) for _ in range(workers)]
+            for fut in futs:
+                try:
+                    fut.result()
+                except Exception:
+                    pass
+        return created[:total]
+
+    return await loop.run_in_executor(None, _create_sync)
+
+
+async def rotate_squad_accounts(group_id: str, reason: str = "Matchmaking/Honor issue"):
+    gid = str(group_id or "default")
+    lock = _ROTATION_LOCKS.setdefault(gid, asyncio.Lock())
+    if lock.locked() or gid in _ROTATING_GROUPS:
+        return
+
+    async with lock:
+        cfg = SQUAD_CONFIGS.get(gid, {})
+        now = time.time()
+        if now - float(cfg.get("last_rotate_at", 0.0)) < 20.0:
+            return
+        _ROTATING_GROUPS.add(gid)
+        try:
+            cfg["last_rotate_at"] = now
+            region = str(cfg.get("region") or "BD").upper()
+            clan_id = str(cfg.get("clan_id") or "").strip()
+
+            # Collect old squad accounts
+            old_pairs = list(cfg.get("accounts", []))
+            for uid_k, meta in list(_WORKER_META.items()):
+                if meta.get("group_id") == gid and not any(u == uid_k for u, _ in old_pairs):
+                    old_pairs.append((uid_k, meta.get("password", "")))
+                if not clan_id and meta.get("group_id") == gid and meta.get("clan_id"):
+                    clan_id = str(meta["clan_id"]).strip()
+            for acc_k, acc_v in list(bot_state.accounts.items()):
+                if str(acc_v.get("group_id") or "") == gid:
+                    au = str(acc_v.get("auth_uid") or acc_k)
+                    if not clan_id and acc_v.get("clan_id"):
+                        clan_id = str(acc_v["clan_id"]).strip()
+                    if not any(u == au for u, _ in old_pairs):
+                        old_pairs.append((au, ""))
+
+            print_warning(f"🔄 [AUTO-ROTATE] Squad '{gid}' rotating 4 accounts | Reason: {reason} | Guild: {clan_id or 'None'}")
+
+            # 1. Cancel old worker tasks and close sockets
+            old_uids = {u for u, _ in old_pairs if u}
+            tasks_to_cancel = []
+            for ou in old_uids:
+                t = bot_state.account_workers.pop(ou, None)
+                if t and not t.done():
+                    t.cancel()
+                    tasks_to_cancel.append(t)
+                _WORKER_META.pop(ou, None)
+                try:
+                    bot_state.close_writers_for_account(ou)
+                except Exception:
+                    pass
+            if tasks_to_cancel:
+                await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
+
+            # 2. Leave guild on all old accounts in parallel before discarding them
+            async def _leave_one(ou, opwd):
+                if not ou:
+                    return
+                try:
+                    tok = None
+                    c_entry = br_engine.cache_get(ou) or cache_get(ou)
+                    if isinstance(c_entry, dict):
+                        tok = c_entry.get("token")
+                    if not tok:
+                        acc_rec = bot_state.get_account(ou)
+                        tok = acc_rec.get("token") if isinstance(acc_rec, dict) else None
+                    if not tok and opwd:
+                        ad = await br_engine.process_account_uid_pass(ou, opwd, region_hint=region)
+                        if isinstance(ad, dict):
+                            tok = ad.get("token")
+                    if tok:
+                        ok_lv, err_lv = await br_engine.leave_clan(tok, clan_id=clan_id or None, auth_uid=ou)
+                        if ok_lv:
+                            print_success(f"🚪 [CLAN-LEAVE] Old bot {ou} left guild {clan_id or ''}")
+                        else:
+                            print_warning(f"🚪 [CLAN-LEAVE] Old bot {ou} leave attempt: {err_lv}")
+                except Exception as le:
+                    print_warning(f"🚪 [CLAN-LEAVE] {ou} error: {le}")
+
+                try:
+                    br_engine.cache_invalidate(ou)
+                    cache_invalidate(ou)
+                except Exception:
+                    pass
+                gid_mapped = bot_state.auth_to_game_id.pop(ou, None)
+                if gid_mapped:
+                    bot_state.accounts.pop(gid_mapped, None)
+                    bot_state.game_to_auth_id.pop(gid_mapped, None)
+                bot_state.accounts.pop(ou, None)
+
+            if old_pairs:
+                await asyncio.gather(*[_leave_one(ou, opwd) for ou, opwd in old_pairs], return_exceptions=True)
+
+            _remove_accounts_from_json(old_uids)
+
+            # Reset team state for this group
+            try:
+                br_engine._team_states.pop(gid, None)
+            except Exception:
+                pass
+
+            # 3. Create 4 fresh verified accounts in parallel (retry until we get 4)
+            new_accounts = []
+            while len(new_accounts) < 4:
+                needed = 4 - len(new_accounts)
+                batch = await _create_replacement_accounts_async(region, total=needed)
+                if batch:
+                    new_accounts.extend(batch)
+                if len(new_accounts) < 4:
+                    print_warning(f"[AUTO-ROTATE] Only created {len(new_accounts)}/4 accounts, retrying in 10s...")
+                    await asyncio.sleep(10)
+
+            new_accounts = new_accounts[:4]
+
+            # 4. Join all 4 new accounts into the guild in parallel
+            if clan_id:
+                async def _join_one(a):
+                    a["clan_id"] = clan_id
+                    joined, _ = await _mini_join_async(a["uid"], a["password"], clan_id, region)
+                    if not joined and a.get("jwt_token"):
+                        joined, _ = await br_engine.join_clan(a["jwt_token"], clan_id)
+                    if joined:
+                        print_success(f"🏰 [CLAN-JOIN] New bot {a['name']} ({a['uid']}) joined guild {clan_id}")
+                    else:
+                        print_warning(f"🏰 [CLAN-JOIN] {a['uid']} fallback join will retry in worker")
+
+                await asyncio.gather(*[_join_one(a) for a in new_accounts], return_exceptions=True)
+
+            _mini_save_json_only(new_accounts)
+
+            # 5. Launch 4 new workers in the same group_id
+            cfg["accounts"] = []
+            for a in new_accounts:
+                nu = str(a["uid"]).strip()
+                np = str(a["password"]).strip()
+                naid = str(a.get("account_id") or nu)
+                nnick = str(a.get("name") or f"ANAS_{nu[-4:]}")
+                _register_worker_meta(nu, np, region, clan_id or None, gid)
+                bot_state.register_account(
+                    uid=naid, nickname=nnick, region=region,
+                    level=int(a.get("level", 2) or 2), exp=48, likes=0,
+                    token=a.get("jwt_token"), auth_uid=nu,
+                    group_id=gid, clan_id=clan_id,
+                )
+                bot_state.update_status(naid, "CONNECTING", 0)
+                t = asyncio.create_task(br_engine.account_loop_guest(
+                    nu, np, region_override=region,
+                    clan_override=clan_id or None, group_id=gid
+                ))
+                bot_state.account_workers[nu] = t
+                await asyncio.sleep(0.3)
+
+            print_success(f"✅ [AUTO-ROTATE] Squad '{gid}' refreshed with 4 new bots & active in guild {clan_id or 'N/A'}!")
+        except Exception as e:
+            print_error(f"❌ [AUTO-ROTATE] Squad '{gid}' rotation error: {e}")
+        finally:
+            _ROTATING_GROUPS.discard(gid)
+
+
+def _on_br_rotate_request(group_id: str, reason: str):
+    try:
+        asyncio.create_task(rotate_squad_accounts(group_id, reason))
+    except Exception as e:
+        print_error(f"[AUTO-ROTATE] Failed scheduling rotation: {e}")
+
+
+br_engine.set_squad_rotate_callback(_on_br_rotate_request)
+
+
+async def _squad_supervisor_loop():
+    """Never-stop watchdog: detects crashed/stuck workers and triggers squad rotation when needed."""
+    while True:
+        try:
+            await asyncio.sleep(10)
+            now = time.time()
+
+            # 1. Check br_engine team states for pending rotation requests
+            try:
+                for gid, ts in list(br_engine._team_states.items()):
+                    if ts.get("rotate_requested") and gid not in _ROTATING_GROUPS:
+                        lk = _ROTATION_LOCKS.get(gid)
+                        if not (lk and lk.locked()):
+                            reason = ts.get("rotate_reason") or "Matchmaking/Honor issue"
+                            asyncio.create_task(rotate_squad_accounts(gid, reason))
+            except Exception:
+                pass
+
+            # 2. Check individual workers for crashes / stuck ERROR state
+            for uid_s, meta in list(_WORKER_META.items()):
+                gid = meta.get("group_id", "default")
+                if gid in _ROTATING_GROUPS:
+                    continue
+                task = bot_state.account_workers.get(uid_s)
+                acc_rec = bot_state.get_account(uid_s)
+                status = acc_rec.get("status", "") if isinstance(acc_rec, dict) else ""
+                updated_at = float(acc_rec.get("updated_at", now) or now) if isinstance(acc_rec, dict) else now
+
+                if task is None or task.done():
+                    crashes = [t for t in meta.get("crash_times", []) if now - t < 180.0]
+                    crashes.append(now)
+                    meta["crash_times"] = crashes
+                    if len(crashes) >= 2 or status == "ERROR":
+                        print_warning(f"🚨 [SUPERVISOR] Worker {uid_s} crashed/errored repeatedly -> rotating squad {gid}")
+                        asyncio.create_task(rotate_squad_accounts(gid, f"Worker {uid_s} crashed/banned"))
+                    else:
+                        print_warning(f"♻️ [SUPERVISOR] Restarting crashed worker {uid_s} (group {gid})...")
+                        t = asyncio.create_task(br_engine.account_loop_guest(
+                            uid_s, meta["password"],
+                            region_override=meta.get("region") or "BD",
+                            clan_override=meta.get("clan_id") or None,
+                            group_id=gid,
+                        ))
+                        bot_state.account_workers[uid_s] = t
+                elif status == "ERROR" and (now - updated_at) >= 90.0:
+                    print_warning(f"🚨 [SUPERVISOR] Worker {uid_s} stuck in ERROR >90s -> rotating squad {gid}")
+                    asyncio.create_task(rotate_squad_accounts(gid, f"Worker {uid_s} stuck in ERROR"))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            print_error(f"[SUPERVISOR] Loop error (recovering): {e}")
+
 
 # ==================== GLORY PERSISTENCE ====================
 def _load_glory() -> int:
@@ -525,12 +826,31 @@ async def _get_total_match_count() -> int:
 # ==================== USERS & COUPONS ====================
 def load_users() -> dict:
     if not os.path.exists(USERS_FILE):
-        default_users = {}
+        default_users = {
+            "admin": {
+                "password": hashlib.sha256(ADMIN_PASSWORD.encode()).hexdigest(),
+                "is_admin": True,
+                "credits": 999999,
+                "guilds": [],
+                "created": time.time(),
+            }
+        }
         save_users(default_users)
         return default_users
     try:
         with open(USERS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
+            # Ensure admin account is synced with ADMIN_PASSWORD ("ANAS")
+            admin_pwd_hash = hashlib.sha256(ADMIN_PASSWORD.encode()).hexdigest()
+            if "admin" not in data or data.get("admin", {}).get("password") != admin_pwd_hash:
+                data["admin"] = {
+                    "password": admin_pwd_hash,
+                    "is_admin": True,
+                    "credits": 999999,
+                    "guilds": data.get("admin", {}).get("guilds", []),
+                    "created": data.get("admin", {}).get("created", time.time()),
+                }
+                save_users(data)
             return data
     except Exception:
         return {}
@@ -544,8 +864,8 @@ def save_users(users: dict):
 def load_coupons() -> dict:
     if not os.path.exists(COUPONS_FILE):
         default_coupons = {
-            "AYAT-PRO-GLORY": {"credits": 500, "created": time.time(), "used_by": None},
-            "AYAT-WELCOME": {"credits": 50, "created": time.time(), "used_by": None},
+            "ANAS-PRO-GLORY": {"credits": 500, "created": time.time(), "used_by": None},
+            "ANAS-WELCOME": {"credits": 50, "created": time.time(), "used_by": None},
         }
         save_coupons(default_coupons)
         return default_coupons
@@ -965,7 +1285,7 @@ _BRR_14_7 = "1002"
 _BRR_14_11 = "0362625351"
 
 
-def _AYAT_br_prefix(region="BD") -> str:
+def _ANAS_br_prefix(region="BD") -> str:
     reg = str(region or "BD").upper()
     if reg == "IND":
         return "0514"
@@ -974,7 +1294,7 @@ def _AYAT_br_prefix(region="BD") -> str:
     return "0515"
 
 
-def AYAT_create_team(key: bytes, iv: bytes, game_version="1.132.21", region="BD") -> bytes:
+def ANAS_create_team(key: bytes, iv: bytes, game_version="1.132.21", region="BD") -> bytes:
     """Create a BR Ranked squad room."""
     reg = str(region or "BD").upper()
     fields = {
@@ -999,10 +1319,10 @@ def AYAT_create_team(key: bytes, iv: bytes, game_version="1.132.21", region="BD"
                  {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}],
         }
     }
-    return create_packet(create_proto(fields).hex(), _AYAT_br_prefix(reg), key, iv)
+    return create_packet(create_proto(fields).hex(), _ANAS_br_prefix(reg), key, iv)
 
 
-def AYAT_join_match(account_id: int, group_id: str, key: bytes, iv: bytes, region="BD", game_version="1.132.21") -> bytes:
+def ANAS_join_match(account_id: int, group_id: str, key: bytes, iv: bytes, region="BD", game_version="1.132.21") -> bytes:
     """BR Ranked - join match room packet."""
     reg = str(region or "BD").upper()
     fields = {
@@ -1020,17 +1340,17 @@ def AYAT_join_match(account_id: int, group_id: str, key: bytes, iv: bytes, regio
             24: "https://dl-sg-production.freefiremobile.com/", 27: {1: 2, 2: 4}
         }
     }
-    return create_packet(create_proto(fields).hex(), _AYAT_br_prefix(reg), key, iv)
+    return create_packet(create_proto(fields).hex(), _ANAS_br_prefix(reg), key, iv)
 
 
-def AYAT_start_match(account_id: int, key: bytes, iv: bytes, region="BD") -> bytes:
+def ANAS_start_match(account_id: int, key: bytes, iv: bytes, region="BD") -> bytes:
     """BR Ranked - leader starts matchmaking."""
     reg = str(region or "BD").upper()
     fields = {1: 9, 2: {1: int(account_id), 7: {1: "IDC3", 2: 410, 3: reg}}}
-    return create_packet(create_proto(fields).hex(), _AYAT_br_prefix(reg), key, iv)
+    return create_packet(create_proto(fields).hex(), _ANAS_br_prefix(reg), key, iv)
 
 
-def AYAT_get_team(account_id: int, key: bytes, iv: bytes) -> bytes:
+def ANAS_get_team(account_id: int, key: bytes, iv: bytes) -> bytes:
     """BR Ranked - refresh squad state."""
     return create_packet(create_proto({1: 72, 2: {1: int(account_id)}}).hex(), "0515", key, iv)
 
@@ -1038,19 +1358,19 @@ def AYAT_get_team(account_id: int, key: bytes, iv: bytes) -> bytes:
 def invite_player_in_team(target_uid: int, key: bytes, iv: bytes, region="BD") -> bytes:
     reg = str(region or "BD").upper()
     fields = {1: 2, 2: {1: int(target_uid), 3: {1: "IDC1", 2: 500, 3: reg}}}
-    return create_packet(create_proto(fields).hex(), _AYAT_br_prefix(reg), key, iv)
+    return create_packet(create_proto(fields).hex(), _ANAS_br_prefix(reg), key, iv)
 
 
 def accept_team_invite(target_uid: int, group_id: str, key: bytes, iv: bytes, region="BD") -> bytes:
     reg = str(region or "BD").upper()
     fields = {1: 3, 2: {1: int(target_uid), 2: str(group_id), 3: {1: "IDC1", 2: 500, 3: reg}}}
-    return create_packet(create_proto(fields).hex(), _AYAT_br_prefix(reg), key, iv)
+    return create_packet(create_proto(fields).hex(), _ANAS_br_prefix(reg), key, iv)
 
 
 def ready_for_game(uid: int, key: bytes, iv: bytes, region="BD") -> bytes:
     reg = str(region or "BD").upper()
     fields = {1: 5, 2: {1: int(uid), 2: 1, 3: {1: "IDC1", 2: 500, 3: reg}}}
-    return create_packet(create_proto(fields).hex(), _AYAT_br_prefix(reg), key, iv)
+    return create_packet(create_proto(fields).hex(), _ANAS_br_prefix(reg), key, iv)
 
 
 def team_fresh(account_id: int, key: bytes, iv: bytes) -> bytes:
@@ -1059,7 +1379,7 @@ def team_fresh(account_id: int, key: bytes, iv: bytes) -> bytes:
 
 
 def start_match_team(account_id: int, key: bytes, iv: bytes, region="BD") -> bytes:
-    return AYAT_start_match(account_id, key, iv, region)
+    return ANAS_start_match(account_id, key, iv, region)
 
 
 # ==================== BATTLE ROYALE START PACKET ====================
@@ -1479,137 +1799,137 @@ async def get_payload(access_token: str, open_id: str, platform: Any, version: s
     dev = _get_device_for_uid(str(uid_hint or open_id))
     rand_ip = dev.get("client_ip") or _mini_random_ip(reg)
     rand_ad_id = dev.get("unique_device_id") or f"Google|{uuid.uuid4()}"
-    AYAT_PAYLOAD: Dict[int, Any] = {}
+    ANAS_PAYLOAD: Dict[int, Any] = {}
 
     if reg in ("IND", "IN"):
-        AYAT_PAYLOAD[3] = server_time_str
-        AYAT_PAYLOAD[4] = "free fire"
-        AYAT_PAYLOAD[5] = 1
-        AYAT_PAYLOAD[7] = "1.134.14"
-        AYAT_PAYLOAD[8] = "Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)"
-        AYAT_PAYLOAD[9] = "Handheld"
-        AYAT_PAYLOAD[10] = "airtel"
-        AYAT_PAYLOAD[11] = "CarrierDataNetwork"
-        AYAT_PAYLOAD[12] = 2340
-        AYAT_PAYLOAD[13] = 1080
-        AYAT_PAYLOAD[14] = "295"
-        AYAT_PAYLOAD[15] = "ARM64 FP ASIMD AES | 2200 | 8"
-        AYAT_PAYLOAD[16] = 5586
-        AYAT_PAYLOAD[17] = "Mali-G57 MC2"
-        AYAT_PAYLOAD[18] = "OpenGL ES 3.2 v1.r38p1"
-        AYAT_PAYLOAD[19] = rand_ad_id
-        AYAT_PAYLOAD[20] = rand_ip
-        AYAT_PAYLOAD[21] = "en"
-        AYAT_PAYLOAD[22] = str(open_id)
-        AYAT_PAYLOAD[23] = "4"
-        AYAT_PAYLOAD[24] = "Handheld"
-        AYAT_PAYLOAD[25] = "samsung SM-A155F"
-        AYAT_PAYLOAD[26] = "IND"
-        AYAT_PAYLOAD[29] = str(access_token)
-        AYAT_PAYLOAD[30] = 1
-        AYAT_PAYLOAD[41] = "airtel"
-        AYAT_PAYLOAD[42] = "4G"
-        AYAT_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
-        AYAT_PAYLOAD[60] = 108009
-        AYAT_PAYLOAD[61] = 3859
-        AYAT_PAYLOAD[62] = 5023
-        AYAT_PAYLOAD[64] = 3987
-        AYAT_PAYLOAD[65] = 108009
-        AYAT_PAYLOAD[66] = 3987
-        AYAT_PAYLOAD[67] = 108009
-        AYAT_PAYLOAD[70] = 4
-        AYAT_PAYLOAD[73] = 3
-        AYAT_PAYLOAD[74] = "/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/lib/arm64"
-        AYAT_PAYLOAD[76] = 3
-        AYAT_PAYLOAD[77] = "dd9d4c174e0472d34b7fd34bd5924bc9|/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/base.apk"
-        AYAT_PAYLOAD[78] = 3
-        AYAT_PAYLOAD[79] = 2
-        AYAT_PAYLOAD[81] = "64"
-        AYAT_PAYLOAD[83] = "2019121269"
-        AYAT_PAYLOAD[85] = 3
-        AYAT_PAYLOAD[86] = "OpenGLES2"
-        AYAT_PAYLOAD[87] = 8191
-        AYAT_PAYLOAD[88] = 4
-        AYAT_PAYLOAD[90] = "Coimbatore"
-        AYAT_PAYLOAD[91] = "TN"
-        AYAT_PAYLOAD[92] = 9570
-        AYAT_PAYLOAD[93] = "android"
-        AYAT_PAYLOAD[94] = "KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H"
-        AYAT_PAYLOAD[95] = 111207
-        AYAT_PAYLOAD[96] = '{"cur_rate":null,"support_etc2":false}'
-        AYAT_PAYLOAD[97] = 1
-        AYAT_PAYLOAD[99] = "4"
-        AYAT_PAYLOAD[100] = "4"
-        AYAT_PAYLOAD[104] = 11921
-        AYAT_PAYLOAD[105] = 1
-        AYAT_PAYLOAD[106] = "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87"
-        AYAT_PAYLOAD[107] = "1.6168622e0868ddbd"
+        ANAS_PAYLOAD[3] = server_time_str
+        ANAS_PAYLOAD[4] = "free fire"
+        ANAS_PAYLOAD[5] = 1
+        ANAS_PAYLOADOAD[7] = "1.134.14"
+        ANAS_PAYLOAD[8] = "Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)"
+        ANAS_PAYLOAD[9] = "Handheld"
+        ANAS_PAYLOAD[10] = "airtel"
+        ANAS_PAYLOAD[11] = "CarrierDataNetwork"
+        ANAS_PAYLOAD[12] = 2340
+        ANAS_PAYLOAD[13] = 1080
+        ANAS_PAYLOAD[14] = "295"
+        ANAS_PAYLOAD[15] = "ARM64 FP ASIMD AES | 2200 | 8"
+        ANAS_PAYLOAD[16] = 5586
+        ANAS_PAYLOAD[17] = "Mali-G57 MC2"
+        ANAS_PAYLOAD[18] = "OpenGL ES 3.2 v1.r38p1"
+        ANAS_PAYLOAD[19] = rand_ad_id
+        ANAS_PAYLOAD[20] = rand_ip
+        ANAS_PAYLOAD[21] = "en"
+        ANAS_PAYLOAD[22] = str(open_id)
+        ANAS_PAYLOAD[23] = "4"
+        ANAS_PAYLOAD[24] = "Handheld"
+        ANAS_PAYLOAD[25] = "samsung SM-A155F"
+        ANAS_PAYLOAD[26] = "IND"
+        ANAS_PAYLOAD[29] = str(access_token)
+        ANAS_PAYLOAD[30] = 1
+        ANAS_PAYLOAD[41] = "airtel"
+        ANAS_PAYLOAD[42] = "4G"
+        ANAS_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
+        ANAS_PAYLOAD[60] = 108009
+        ANAS_PAYLOAD[61] = 3859
+        ANAS_PAYLOAD[62] = 5023
+        ANAS_PAYLOAD[64] = 3987
+        ANAS_PAYLOAD[65] = 108009
+        ANAS_PAYLOAD[66] = 3987
+        ANAS_PAYLOAD[67] = 108009
+        ANAS_PAYLOAD[70] = 4
+        ANAS_PAYLOAD[73] = 3
+        ANAS_PAYLOAD[74] = "/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/lib/arm64"
+        ANAS_PAYLOAD[76] = 3
+        ANAS_PAYLOAD[77] = "dd9d4c174e0472d34b7fd34bd5924bc9|/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/base.apk"
+        ANAS_PAYLOAD[78] = 3
+        ANAS_PAYLOAD[79] = 2
+        ANAS_PAYLOAD[81] = "64"
+        ANAS_PAYLOAD[83] = "2019121269"
+        ANAS_PAYLOAD[85] = 3
+        ANAS_PAYLOAD[86] = "OpenGLES2"
+        ANAS_PAYLOAD[87] = 8191
+        ANAS_PAYLOAD[88] = 4
+        ANAS_PAYLOAD[90] = "Coimbatore"
+        ANAS_PAYLOAD[91] = "TN"
+        ANAS_PAYLOAD[92] = 9570
+        ANAS_PAYLOAD[93] = "android"
+        ANAS_PAYLOAD[94] = "KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H"
+        ANAS_PAYLOAD[95] = 111207
+        ANAS_PAYLOAD[96] = '{"cur_rate":null,"support_etc2":false}'
+        ANAS_PAYLOAD[97] = 1
+        ANAS_PAYLOAD[99] = "4"
+        ANAS_PAYLOAD[100] = "4"
+        ANAS_PAYLOAD[104] = 11921
+        ANAS_PAYLOAD[105] = 1
+        ANAS_PAYLOAD[106] = "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87"
+        ANAS_PAYLOAD[107] = "1.6168622e0868ddbd"
     else:
-        AYAT_PAYLOAD[3] = server_time_str
-        AYAT_PAYLOAD[4] = "free fire"
-        AYAT_PAYLOAD[5] = 1
-        AYAT_PAYLOAD[7] = "1.132.21"
-        AYAT_PAYLOAD[8] = "Android OS 15 / API-35 (HONORLGN-L42/9.0.0.226C636E10R2P2)"
-        AYAT_PAYLOAD[9] = "Handheld"
-        AYAT_PAYLOAD[10] = "airtel"
-        AYAT_PAYLOAD[11] = "CarrierDataNetwork"
-        AYAT_PAYLOAD[12] = 1610
-        AYAT_PAYLOAD[13] = 720
-        AYAT_PAYLOAD[14] = "272"
-        AYAT_PAYLOAD[15] = "ARM64 FP ASIMD AES | 5606 | 8"
-        AYAT_PAYLOAD[16] = 7659
-        AYAT_PAYLOAD[17] = "Adreno (TM) 610"
-        AYAT_PAYLOAD[18] = "OpenGL ES 3.2 V@0615.98 (GIT@0c393b63cf, I94e2bd5684, 1746191168) (Date:05/02/25)"
-        AYAT_PAYLOAD[19] = rand_ad_id
-        AYAT_PAYLOAD[20] = rand_ip
-        AYAT_PAYLOAD[21] = "en"
-        AYAT_PAYLOAD[22] = str(open_id)
-        AYAT_PAYLOAD[23] = "8"
-        AYAT_PAYLOAD[24] = "Handheld"
-        AYAT_PAYLOAD[25] = "HONOR LGN-LX2"
-        AYAT_PAYLOAD[26] = reg
-        AYAT_PAYLOAD[29] = str(access_token)
-        AYAT_PAYLOAD[30] = 1
-        AYAT_PAYLOAD[41] = "airtel"
-        AYAT_PAYLOAD[42] = "2G"
-        AYAT_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
-        AYAT_PAYLOAD[60] = 105308
-        AYAT_PAYLOAD[61] = 77339
-        AYAT_PAYLOAD[62] = 2425
-        AYAT_PAYLOAD[64] = 77467
-        AYAT_PAYLOAD[65] = 105308
-        AYAT_PAYLOAD[66] = 77467
-        AYAT_PAYLOAD[67] = 105308
-        AYAT_PAYLOAD[73] = 2
-        AYAT_PAYLOAD[74] = "/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/lib/arm64"
-        AYAT_PAYLOAD[76] = 1
-        AYAT_PAYLOAD[77] = "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/base.apk"
-        AYAT_PAYLOAD[78] = 3
-        AYAT_PAYLOAD[79] = 2
-        AYAT_PAYLOAD[81] = "64"
-        AYAT_PAYLOAD[83] = "2019121229"
-        AYAT_PAYLOAD[85] = 3
-        AYAT_PAYLOAD[86] = "OpenGLES2"
-        AYAT_PAYLOAD[87] = 4095
-        AYAT_PAYLOAD[88] = 8
-        AYAT_PAYLOAD[90] = "Dhaka"
-        AYAT_PAYLOAD[91] = "C"
-        AYAT_PAYLOAD[92] = 8275
-        AYAT_PAYLOAD[93] = "android"
-        AYAT_PAYLOAD[94] = "KqsHTykz1XBsfccARJSxYfdKw6dK6AInm/WiC1b9HlKGY07MKTY1Ox4IlqPSh0HL7zhh8rOXQaA5iQO8RQnaFYqWqVMogItwQCHAtpYtwIyhWJzQ"
-        AYAT_PAYLOAD[95] = 111207
-        AYAT_PAYLOAD[96] = '{"cur_rate":[60,90,120],"support_etc2":false}'
-        AYAT_PAYLOAD[97] = 1
-        AYAT_PAYLOAD[99] = "4"
-        AYAT_PAYLOAD[100] = "4"
-        AYAT_PAYLOAD[102] = bytes.fromhex("4a00124f025c0f0231")
-        AYAT_PAYLOAD[103] = 1
-        AYAT_PAYLOAD[104] = 44246
-        AYAT_PAYLOAD[105] = 1
-        AYAT_PAYLOAD[106] = "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066"
-        AYAT_PAYLOAD[107] = "1.7808b26c4b1c200c"
+        ANAS_PAYLOAD[3] = server_time_str
+        ANAS_PAYLOAD[4] = "free fire"
+        ANAS_PAYLOAD[5] = 1
+        ANAS_PAYLOAD[7] = "1.132.21"
+        ANAS_PAYLOAD[8] = "Android OS 15 / API-35 (HONORLGN-L42/9.0.0.226C636E10R2P2)"
+        ANAS_PAYLOAD[9] = "Handheld"
+        ANAS_PAYLOAD[10] = "airtel"
+        ANAS_PAYLOAD[11] = "CarrierDataNetwork"
+        ANAS_PAYLOAD[12] = 1610
+        ANAS_PAYLOAD[13] = 720
+        ANAS_PAYLOAD[14] = "272"
+        ANAS_PAYLOAD[15] = "ARM64 FP ASIMD AES | 5606 | 8"
+        ANAS_PAYLOAD[16] = 7659
+        ANAS_PAYLOAD[17] = "Adreno (TM) 610"
+        ANAS_PAYLOAD[18] = "OpenGL ES 3.2 V@0615.98 (GIT@0c393b63cf, I94e2bd5684, 1746191168) (Date:05/02/25)"
+        ANAS_PAYLOAD[19] = rand_ad_id
+        ANAS_PAYLOAD[20] = rand_ip
+        ANAS_PAYLOAD[21] = "en"
+        ANAS_PAYLOAD[22] = str(open_id)
+        ANAS_PAYLOAD[23] = "8"
+        ANAS_PAYLOAD[24] = "Handheld"
+        ANAS_PAYLOAD[25] = "HONOR LGN-LX2"
+        ANAS_PAYLOAD[26] = reg
+        ANAS_PAYLOAD[29] = str(access_token)
+        ANAS_PAYLOAD[30] = 1
+        ANAS_PAYLOAD[41] = "airtel"
+        ANAS_PAYLOAD[42] = "2G"
+        ANAS_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
+        ANAS_PAYLOAD[60] = 105308
+        ANAS_PAYLOAD[61] = 77339
+        ANAS_PAYLOAD[62] = 2425
+        ANAS_PAYLOAD[64] = 77467
+        ANAS_PAYLOAD[65] = 105308
+        ANAS_PAYLOAD[66] = 77467
+        ANAS_PAYLOAD[67] = 105308
+        ANAS_PAYLOAD[73] = 2
+        ANAS_PAYLOAD[74] = "/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/lib/arm64"
+        ANAS_PAYLOAD[76] = 1
+        ANAS_PAYLOAD[77] = "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/base.apk"
+        ANAS_PAYLOAD[78] = 3
+        ANAS_PAYLOAD[79] = 2
+        ANAS_PAYLOAD[81] = "64"
+        ANAS_PAYLOAD[83] = "2019121229"
+        ANAS_PAYLOAD[85] = 3
+        ANAS_PAYLOAD[86] = "OpenGLES2"
+        ANAS_PAYLOAD[87] = 4095
+        ANAS_PAYLOAD[88] = 8
+        ANAS_PAYLOAD[90] = "Dhaka"
+        ANAS_PAYLOAD[91] = "C"
+        ANAS_PAYLOAD[92] = 8275
+        ANAS_PAYLOAD[93] = "android"
+        ANAS_PAYLOAD[94] = "KqsHTykz1XBsfccARJSxYfdKw6dK6AInm/WiC1b9HlKGY07MKTY1Ox4IlqPSh0HL7zhh8rOXQaA5iQO8RQnaFYqWqVMogItwQCHAtpYtwIyhWJzQ"
+        ANAS_PAYLOAD[95] = 111207
+        ANAS_PAYLOAD[96] = '{"cur_rate":[60,90,120],"support_etc2":false}'
+        ANAS_PAYLOAD[97] = 1
+        ANAS_PAYLOAD[99] = "4"
+        ANAS_PAYLOAD[100] = "4"
+        ANAS_PAYLOAD[102] = bytes.fromhex("4a00124f025c0f0231")
+        ANAS_PAYLOAD[103] = 1
+        ANAS_PAYLOAD[104] = 44246
+        ANAS_PAYLOAD[105] = 1
+        ANAS_PAYLOAD[106] = "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066"
+        ANAS_PAYLOAD[107] = "1.7808b26c4b1c200c"
 
-    enc_payload = bytes.fromhex(encrypt_aes(create_proto(AYAT_PAYLOAD).hex()))
+    enc_payload = bytes.fromhex(encrypt_aes(create_proto(ANAS_PAYLOAD).hex()))
     return enc_payload, enc_payload
 
 
@@ -1953,7 +2273,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
             await asyncio.sleep(TEAM_READY_DELAY)
 
             # Send ANAS BR Ranked Create Team Packet
-            pkt = AYAT_create_team(key, iv, region=region)
+            pkt = ANAS_create_team(key, iv, region=region)
             if not writer.is_closing():
                 writer.write(pkt)
                 await writer.drain()
@@ -1983,7 +2303,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
                         await writer.drain()
                     await asyncio.sleep(1.0)
                     # Start BR Match
-                    sm = AYAT_start_match(int(account_id), key, iv, region=region)
+                    sm = ANAS_start_match(int(account_id), key, iv, region=region)
                     if not writer.is_closing():
                         writer.write(sm)
                         await writer.drain()
@@ -2015,7 +2335,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
         bot_state.register_writer(uid_str, writer)
         optimize_tcp_socket(writer.get_extra_info("socket"))
 
-        # Send TCP Online startup token packet
+        # Send TCP Online startup token packet (identical to ANAS reference logic)
         tcp_online = await build_tcp_startup_packet(
             account_id=account_id,
             token=account_data.get("token") or "",
@@ -2239,7 +2559,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         bot_state.log(s, "info")
 
     try:
-        _prog(f"🚀 [AYAT GENERATOR] Initializing Active Guest Generation ({count} bots, Region: {region})...")
+        _prog(f"🚀 [ANAS GENERATOR] Initializing Active Guest Generation ({count} bots, Region: {region})...")
         bot_state.create_meta["step"] = 2
         bot_state.create_meta["stage_text"] = f"Generating accounts · 0 of {count}"
         loop = asyncio.get_running_loop()
@@ -2311,7 +2631,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 "uid": uid_s,
                 "password": str(a["password"]),
                 "account_id": str(a.get("account_id") or uid_s),
-                "nickname": str(a.get("name") or a.get("nickname") or f"AYAT_{uid_s[-4:]}"),
+                "nickname": str(a.get("name") or a.get("nickname") or f"ANAS_{uid_s[-4:]}"),
                 "region": region,
                 "level": int(a.get("level", 2) or 2),
                 "exp": int(a.get("exp", 48) or 48),
@@ -2344,7 +2664,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             acc_id_s = str(a.get("account_id") or uid_s)
             bot_state.register_account(
                 uid=acc_id_s,
-                nickname=str(a.get("name") or a.get("nickname") or f"AYAT_{uid_s[-4:]}"),
+                nickname=str(a.get("name") or a.get("nickname") or f"ANAS_{uid_s[-4:]}"),
                 region=region,
                 level=int(a.get("level", 2) or 2),
                 exp=int(a.get("exp", 48) or 48),
@@ -2355,7 +2675,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 clan_id=str(clan_id),
             )
             bot_state.update_status(acc_id_s, "CONNECTING", 0)
-            task = asyncio.create_task(account_loop_guest(
+            task = asyncio.create_task(br_engine.account_loop_guest(
                 uid_s, a["password"],
                 region_override=region, clan_override=clan_id,
                 group_id=gid
@@ -2399,6 +2719,14 @@ async def serve_login(request):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
     return aiohttp.web.Response(text="<h1>ANAS GLORY LOGIN</h1><p>login.html not found</p>", content_type="text/html")
+
+
+async def serve_admin(request):
+    path = os.path.join(TEMPLATES_DIR, "admin.html")
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return aiohttp.web.Response(text=f.read(), content_type="text/html")
+    return aiohttp.web.Response(text="<h1>ANAS GLORY ADMIN</h1><p>admin.html not found</p>", content_type="text/html")
 
 
 async def api_ping(request):
@@ -2523,7 +2851,7 @@ async def api_account_add(request):
         pwd = str(body.get("password", "")).strip()
         if not uid or not pwd:
             return aiohttp.web.json_response({"status": "error", "error": "UID and password required"})
-        task = asyncio.create_task(account_loop_guest(uid, pwd))
+        task = asyncio.create_task(br_engine.account_loop_guest(uid, pwd))
         bot_state.account_workers[uid] = task
         return aiohttp.web.json_response({"status": "ok"})
     except Exception as e:
@@ -2628,7 +2956,7 @@ async def api_account_restart(request):
             launch_uid = str(cred.get("auth_uid") or cred.get("uid") or launch_uid)
             reg = reg or cred.get("region")
         if pwd:
-            task = asyncio.create_task(account_loop_guest(
+            task = asyncio.create_task(br_engine.account_loop_guest(
                 launch_uid, pwd, region_override=reg, clan_override=clan, group_id=gid
             ))
             bot_state.account_workers[launch_uid] = task
@@ -2742,7 +3070,7 @@ async def api_start_guild(request):
         "at": time.time()
     })
     save_users(users)
-    asyncio.create_task(create_four_accounts(region, guild_id, count, "AYAT", owner_username=s["username"]))
+    asyncio.create_task(create_four_accounts(region, guild_id, count, "ANAS", owner_username=s["username"]))
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
@@ -3181,6 +3509,138 @@ async def api_clan_info(request):
     return aiohttp.web.json_response(data)
 
 
+# Admin Panel APIs
+async def api_admin_login(request):
+    try:
+        body = await request.json()
+        if str(body.get("password", "")) != ADMIN_PASSWORD:
+            return aiohttp.web.json_response({"ok": False, "error": "Incorrect admin password"})
+        token = _make_session_token()
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
+        resp = aiohttp.web.json_response({"ok": True})
+        resp.set_cookie("session", token, max_age=86400, httponly=True, samesite="Lax")
+        return resp
+    except Exception as e:
+        return aiohttp.web.json_response({"ok": False, "error": str(e)})
+
+
+async def api_admin_create_coupon(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    credits = int(body.get("credits", 1))
+    code = "ANAS-" + secrets.token_hex(4).upper()
+    coupons = load_coupons()
+    coupons[code] = {"credits": credits, "created": time.time(), "used_by": None}
+    save_coupons(coupons)
+    return aiohttp.web.json_response({"ok": True, "code": code, "credits": credits})
+
+
+async def api_admin_coupons(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    out = [{"code": k, **v} for k, v in load_coupons().items()]
+    out.sort(key=lambda x: x.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "coupons": out})
+
+
+async def api_admin_users(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    out = [
+        {"username": k, "credits": v.get("credits", 0), "guilds": v.get("guilds", []), "created": v.get("created", 0)}
+        for k, v in load_users().items()
+    ]
+    out.sort(key=lambda x: x.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "users": out})
+
+
+async def api_admin_add_credits(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    username = str(body.get("username", "")).strip().lower()
+    amount = int(body.get("amount", 0))
+    users = load_users()
+    if username not in users:
+        return aiohttp.web.json_response({"ok": False, "error": "User not found"})
+    users[username]["credits"] = users[username].get("credits", 0) + amount
+    save_users(users)
+    return aiohttp.web.json_response({"ok": True, "new_balance": users[username]["credits"]})
+
+
+async def api_admin_notices(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    return aiohttp.web.json_response({"ok": True, "notices": load_notices()})
+
+
+async def api_admin_notice_create(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    title = str(body.get("title", "")).strip()
+    msg = str(body.get("message", "")).strip()
+    if not title or not msg:
+        return aiohttp.web.json_response({"ok": False, "error": "Title and message required"})
+    notices = load_notices()
+    notices.append({"id": secrets.token_hex(6), "title": title, "message": msg, "active": True, "created": time.time()})
+    save_notices(notices)
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_admin_notice_dismiss(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    nid = str(body.get("id", "")).strip()
+    save_notices([n for n in load_notices() if n.get("id") != nid])
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_admin_stats(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    users = load_users()
+    coupons = load_coupons()
+    return aiohttp.web.json_response({
+        "ok": True,
+        "total_users": len(users),
+        "total_credits": sum(int(u.get("credits", 0)) for u in users.values()),
+        "total_coupons": len(coupons),
+        "total_coupon_credits": sum(int(c.get("credits", 0)) for c in coupons.values()),
+        "total_glory": _load_glory(),
+        "total_matches": bot_state.total_matches,
+    })
+
+
+async def api_admin_history(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    users = load_users()
+    rows = []
+    for uname, u in users.items():
+        for g in u.get("guilds", []):
+            rows.append({
+                "username": uname,
+                "guild_id": g.get("clan_id") or g.get("guild_id"),
+                "count": g.get("count"),
+                "region": g.get("region", "BD"),
+                "at": g.get("at", 0),
+            })
+    rows.sort(key=lambda x: x.get("at", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "history": rows[:500]})
+
+
 # ==================== WEB APPLICATION INITIALIZATION ====================
 def create_web_app() -> aiohttp.web.Application:
     app = aiohttp.web.Application()
@@ -3190,6 +3650,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/login", serve_login)
     app.router.add_get("/dashboard", serve_dashboard)
     app.router.add_get("/index", serve_index)
+    app.router.add_get("/admin-panel", serve_admin)
+    app.router.add_get("/admin-panel/", serve_admin)
 
     # Static assets
     if os.path.exists(ASSETS_DIR):
@@ -3225,6 +3687,18 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/user/squad_info", api_squad_info)
     app.router.add_get("/api/user/history", api_history)
     app.router.add_get("/api/notices", api_notices)
+
+    # Admin APIs
+    app.router.add_post("/api/admin/login", api_admin_login)
+    app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
+    app.router.add_get("/api/admin/coupons", api_admin_coupons)
+    app.router.add_get("/api/admin/users", api_admin_users)
+    app.router.add_post("/api/admin/credits/add", api_admin_add_credits)
+    app.router.add_get("/api/admin/notices", api_admin_notices)
+    app.router.add_post("/api/admin/notice/create", api_admin_notice_create)
+    app.router.add_post("/api/admin/notice/dismiss", api_admin_notice_dismiss)
+    app.router.add_get("/api/admin/stats", api_admin_stats)
+    app.router.add_get("/api/admin/history", api_admin_history)
 
     return app
 
@@ -3263,7 +3737,7 @@ async def _load_and_start_existing_bots() -> int:
                         "uid": uid,
                         "password": pwd,
                         "account_id": str(a.get("account_id") or uid),
-                        "nickname": str(a.get("nickname") or f"AYAT_{uid[-4:]}"),
+                        "nickname": str(a.get("nickname") or f"ANAS_{uid[-4:]}"),
                         "region": reg,
                         "level": int(a.get("level", 2) or 2),
                         "exp": int(a.get("exp", 48) or 48),
@@ -3302,7 +3776,8 @@ async def _load_and_start_existing_bots() -> int:
                     )
                     bot_state.update_status(str(cached_entry["account_id"]), "CONNECTING", 0)
 
-                    task = asyncio.create_task(account_loop_guest(
+                    _register_worker_meta(uid, pwd, reg, clan or None, gid)
+                    task = asyncio.create_task(br_engine.account_loop_guest(
                         uid, pwd, region_override=reg, clan_override=clan, group_id=gid
                     ))
                     bot_state.account_workers[uid] = task
@@ -3326,7 +3801,8 @@ async def _load_and_start_existing_bots() -> int:
                     reg = str(a.get("region") or "BD").upper()
                     clan = str(a.get("clan_id") or "").strip()
                     gid = f"squad_{(idx // 4) + 1}"
-                    task = asyncio.create_task(account_loop_guest(
+                    _register_worker_meta(uid, pwd, reg, clan or None, gid)
+                    task = asyncio.create_task(br_engine.account_loop_guest(
                         uid, pwd, region_override=reg, clan_override=clan or None, group_id=gid
                     ))
                     bot_state.account_workers[uid] = task
@@ -3355,48 +3831,31 @@ def _mini_banner():
         pad_tot = max(0, inner - vl)
         pl = pad_tot // 2
         pr = pad_tot - pl
-        return f"  {N.CYAN}║{N.R}{' ' * pl}{txt}{' ' * pr}{N.CYAN}║{N.R}"
+        return f"  {N.EMERALD}┃{N.R}{' ' * pl}{txt}{' ' * pr}{N.EMERALD}┃{N.R}"
 
-    top_bar = f" {N.BG_CYAN}{N.B} ANAS {N.R}  {N.ICE}{N.B}GLORY ENGINE{N.R}  {N.SLATE}│{N.R}  {N.GOLD}{N.B}★ CDX{N.R}  {N.SLATE}│{N.R}  {N.EMERALD}{RELEASE_VERSION}{N.R} "
-
-    # ANAS terminal wordmark (7-row block lettering)
-    _font = {
-        "B": ["█████ ", "██  ██", "██  ██", "█████ ", "██  ██", "██  ██", "█████ "],
-        "I": ["█████", "  ██ ", "  ██ ", "  ██ ", "  ██ ", "  ██ ", "█████"],
-        "J": ["  █████", "    ██ ", "    ██ ", "    ██ ", "██  ██ ", "██  ██ ", " ████  "],
-        "O": [" █████ ", "██   ██", "██   ██", "██   ██", "██   ██", "██   ██", " █████ "],
-        "Y": ["██   ██", "██   ██", " ██ ██ ", "  ███  ", "  ███  ", "  ███  ", "  ███  "],
-        "A": [" █████ ", "██   ██", "██   ██", "███████", "██   ██", "██   ██", "██   ██"],
-        "N": ["██   ██", "███  ██", "████ ██", "██ ████", "██  ███", "██   ██", "██   ██"],
-        "S": [" ██████", "██     ", "██     ", " █████ ", "     ██", "     ██", "██████ "],
-        "T": ["███████", "  ███  ", "  ███  ", "  ███  ", "  ███  ", "  ███  ", "  ███  "],
-        "C": [" █████ ", "██   ██", "██     ", "██     ", "██     ", "██   ██", " █████ "],
-        "D": ["██████ ", "██   ██", "██   ██", "██   ██", "██   ██", "██   ██", "██████ "],
-        "E": ["███████", "██     ", "██     ", "██████ ", "██     ", "██     ", "███████"],
-        "X": ["██   ██", " ██ ██ ", "  ███  ", "  ███  ", "  ███  ", " ██ ██ ", "██   ██"],
-    }
-    art = []
-    for _word in ("ANAS",):
-        for _row in range(7):
-            _line = "  ".join(_font[_ch][_row] for _ch in _word)
-            _color = [N.CYAN, N.ICE, N.TEAL, N.EMERALD, N.GOLD, N.GOLD, N.GOLD][_row]
-            art.append(f"{_color}{N.B} {_line} {N.R}")
-    sub = f"{N.AMBER}✦{N.R} {N.ICE}ANAS GLORY SYSTEM{N.R} {N.SLATE}·{N.R} {N.MINT}BR Squad & Glory Control{N.R} {N.AMBER}✦{N.R}"
-    foot = f"{N.SLATE}BD / IND{N.R}  {N.CYAN}◈{N.R}  {N.SLATE}Auto Bio · Banner · Homer{N.R}"
+    top_bar = f" {N.BG_GRN}{N.B} ANAS {N.R}  {N.ICE}{N.B}BR RANK GLORY{N.R}  {N.SLATE}│{N.R}  {N.GOLD}{N.B}★ {glory_val}{N.R}  {N.SLATE}│{N.R}  {N.CYAN}{RELEASE_VERSION}{N.R} "
+    
+    art = [
+    f"{N.ICE}{N.B} ████  ████  {N.GOLD}█   █{N.R}",
+    f"{N.ICE}{N.B} █   █ █   █ {N.GOLD} █ █ {N.R}",
+    f"{N.ICE}{N.B} ████  █     {N.GOLD}  █  {N.R}",
+    f"{N.ICE}{N.B} █ █   █   █ {N.GOLD} █ █ {N.R}",
+    f"{N.ICE}{N.B} █  ██ ████  {N.GOLD}█   █{N.R}",
+]
+    sub = f"{N.AMBER}◆{N.R} {N.ICE}ANAS GG BOT V2{N.R} {N.SLATE}·{N.R} {N.MINT}@RupamCheatX{N.R} {N.AMBER}◆{N.R}"
+    foot = f"{N.SLATE}BD / IND{N.R}  {N.EMERALD}•{N.R}  {N.SLATE}Auto Bio · Banner · Homer{N.R}"
 
     print()
-    print(f"  {N.CYAN}╔{'═' * inner}╗{N.R}")
+    print(f"  {N.EMERALD}┏{'━' * inner}┓{N.R}")
     print(_center(top_bar))
-    print(f"  {N.CYAN}╠{'═' * inner}╣{N.R}")
+    print(f"  {N.EMERALD}┣{'━' * inner}┫{N.R}")
     for row in art:
         print(_center(row))
     print(_center(sub))
-    print(f"  {N.CYAN}╟{'─' * inner}╢{N.R}")
+    print(f"  {N.EMERALD}┠{'─' * inner}┨{N.R}")
     print(_center(foot))
-    print(_center(f"{N.CYAN}{N.B}ANDROID EDITION  •  LOCAL CONSOLE{N.R}"))
-    print(f"  {N.CYAN}╚{'═' * inner}╝{N.R}")
+    print(f"  {N.EMERALD}┗{'━' * inner}┛{N.R}")
     print()
-
 
 
 def _mini_box(title, lines, color=_NEO.EMERALD, width=None):
@@ -3455,7 +3914,7 @@ _MINI_CLAN_JOIN_API = "https://ariyan-join-a9x.vercel.app/join"
 _MINI_LANG_MAP = {"BD": "bn", "IND": "hi"}
 _MINI_ALIASES  = {"BD": ["BD"], "IND": ["IND", "IN"]}
 
-_MINI_AUTO_BIO = "POWERED BY ANAS OFFICIAL"
+_MINI_AUTO_BIO     = "TELEGRAM @RupamCheatX\nYOUTUBE GamingRupam143"
 _MINI_SKILL_HOMOR  = homor_rudp.SKILL_HOMOR
 _MINI_CLAIM_AVATAR = bytes.fromhex("27 D2 78 C5 57 91 4A 29 99 12 90 FC 2D C8 F6 D2")
 _MINI_CHOOSE_PIC   = bytes.fromhex("9B B7 A3 17 CD 23 52 54 FE D7 1E C2 EB A1 E7 18")
@@ -3660,9 +4119,9 @@ def _mini_build_major_login(open_id, access_token, region="BD", client_ver=None)
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rand_ip = _mini_random_ip(reg)
     rand_ad_id = f"Google|{uuid.uuid4()}"
-    AYAT_PAYLOAD = {}
+    ANAS_PAYLOAD = {}
     if reg in ("IND", "IN"):
-        AYAT_PAYLOAD.update({
+        ANAS_PAYLOAD.update({
             3: ts, 4: "free fire", 5: 1, 7: client_ver or "1.134.14",
             8: "Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)",
             9: "Handheld", 10: "airtel", 11: "CarrierDataNetwork",
@@ -3685,7 +4144,7 @@ def _mini_build_major_login(open_id, access_token, region="BD", client_ver=None)
             107: "1.6168622e0868ddbd",
         })
     else:
-        AYAT_PAYLOAD.update({
+        ANAS_PAYLOAD.update({
             3: ts, 4: "free fire", 5: 1, 7: client_ver or "1.132.21",
             8: "Android OS 15 / API-35 (HONORLGN-L42/9.0.0.226C636E10R2P2)",
             9: "Handheld", 10: "airtel", 11: "CarrierDataNetwork",
@@ -3708,7 +4167,7 @@ def _mini_build_major_login(open_id, access_token, region="BD", client_ver=None)
             106: "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066",
             107: "1.7808b26c4b1c200c",
         })
-    p = _mini_build_proto(AYAT_PAYLOAD)
+    p = _mini_build_proto(ANAS_PAYLOAD)
     try:
         return bytes.fromhex(encrypt_aes(p.hex())), rand_ip
     except Exception:
@@ -4013,20 +4472,17 @@ def _mini_terminal_wizard():
     _mini_box("01 · LAUNCH MODE", [
         f"{N.EMERALD}{N.B}◆ 1{N.R}  Create {N.EMERALD}{N.B}4{N.R} Verified Accounts   {N.SLATE}(1 BR Squad){N.R}",
         f"{N.CYAN}{N.B}◆ 2{N.R}  Create {N.CYAN}{N.B}8{N.R} Verified Accounts   {N.SLATE}(2 BR Squads){N.R}",
-        f"{N.VIOLET}{N.B}◆ 3{N.R}  Create {N.VIOLET}{N.B}16{N.R} Verified Accounts  {N.SLATE}(4 BR Squads){N.R}",
-        f"{N.GOLD}{N.B}◆ 4{N.R}  {N.GOLD}Skip{N.R} & Load Existing {N.AMBER}accounts.json{N.R}",
+        f"{N.GOLD}{N.B}◆ 3{N.R}  {N.GOLD}Skip{N.R} & Load Existing {N.AMBER}accounts.json{N.R}",
     ], color=N.CYAN)
     print()
 
     while True:
-        ch = _mini_ask(f"{N.ICE}Select option{N.R} {N.VIOLET}(1 / 2 / 3 / 4){N.R} : ")
+        ch = _mini_ask(f"{N.ICE}Select option{N.R} {N.VIOLET}(1 / 2 / 3){N.R} : ")
         if ch == "1":
             total = 4; break
         if ch == "2":
             total = 8; break
         if ch == "3":
-            total = 16; break
-        if ch == "4":
             existing_accs = _mini_load_existing_accounts()
             if existing_accs:
                 print()
@@ -4035,10 +4491,10 @@ def _mini_terminal_wizard():
                 return "SKIP", existing_accs
             print()
             _mini_warn("No valid accounts found in accounts.json!")
-            _mini_warn("Please choose [1] 4 / [2] 8 / [3] 16 new accounts.")
+            _mini_warn("Please choose [1] for 4 or [2] for 8 new accounts.")
             print()
             continue
-        _mini_warn("Invalid choice! Enter 1, 2, 3 or 4.")
+        _mini_warn("Invalid choice! Enter 1, 2, or 3.")
 
     print()
     _mini_box("02 · SERVER REGION", [
@@ -4210,7 +4666,8 @@ async def main():
                  str(a.get("region", "")).strip() or "BD",
                  str(a.get("clan_id", "")).strip() or None,
                  str(a.get("account_id") or a["uid"]),
-                 str(a.get("name") or f"ANAS_{str(a['uid'])[-4:]}"))
+                 str(a.get("name") or f"ANAS_{str(a['uid'])[-4:]}"),
+                 str(a.get("clan_id", "")).strip() or None)
                 for a in wizard_extra
             ]
         elif not wizard_res:
@@ -4224,40 +4681,44 @@ async def main():
                 (a["uid"], a["password"], a.get("region", "BD"),
                  a.get("clan_id") if str(a["uid"]) in failed_join_uids else None,
                  str(a.get("account_id") or a["uid"]),
-                 str(a.get("name") or f"ANAS_{str(a['uid'])[-4:]}"))
+                 str(a.get("name") or f"ANAS_{str(a['uid'])[-4:]}"),
+                 a.get("clan_id"))
                 for a in created_accounts
             ]
 
         total_squads = max(1, (len(launch_list) + 3) // 4)
         _print_mini_box("SQUAD BOOT", f"Launching {len(launch_list)} bot(s) -> {total_squads} BR Squad(s)", datetime.now().strftime("%H:%M:%S"), _NEO.CYAN)
-        for idx, (uid, password, region, fallback_clan, acc_id, nick) in enumerate(launch_list):
+        for idx, (uid, password, region, fallback_clan, acc_id, nick, target_clan) in enumerate(launch_list):
             gid = f"squad_{(idx // 4) + 1}"
+            _register_worker_meta(uid, password, region, target_clan, gid)
             bot_state.register_account(
                 uid=acc_id, nickname=nick, region=region,
                 level=2, exp=48, likes=0, auth_uid=uid,
-                group_id=gid, clan_id=fallback_clan or "",
+                group_id=gid, clan_id=target_clan or "",
             )
             bot_state.update_status(acc_id, "CONNECTING", 0)
-            task = asyncio.create_task(account_loop_guest(
+            task = asyncio.create_task(br_engine.account_loop_guest(
                 uid, password, region_override=region,
                 clan_override=fallback_clan, group_id=gid
             ))
             bot_state.account_workers[uid] = task
             await asyncio.sleep(0.35)
 
+    supervisor_task = asyncio.create_task(_squad_supervisor_loop())
     print_rule("ANAS LIVE FEED · ALL SYSTEMS ONLINE", color=_NEO.EMERALD)
     try:
         while True:
             await asyncio.sleep(1)
     except (KeyboardInterrupt, asyncio.CancelledError):
         print_warning("Shutting down all bots...")
+        supervisor_task.cancel()
         for t in list(bot_state.account_workers.values()):
             t.cancel()
-        await asyncio.gather(*bot_state.account_workers.values(), return_exceptions=True)
+        await asyncio.gather(supervisor_task, *bot_state.account_workers.values(), return_exceptions=True)
 
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        print_warning("ANAS GLORY System stopped.")
+        print_warning("ANAS BR System stopped.")
