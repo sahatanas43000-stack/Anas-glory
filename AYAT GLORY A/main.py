@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 import auto_deps  # Auto-install & bypass missing modules
 # ==============================================================================
-#  AYAT,@ayat_vai2 BR RANK GLORY — Master Web System & Core Automation
-#  Brand: AYAT | Mode: Battle Royale (BR Rank Glory) | Architecture: AIOHTTP Web
+#  ANAS BR RANK GLORY — Master Web System & Core Automation
+#  Brand: ANAS | Mode: Battle Royale (BR Rank Glory) | Architecture: AIOHTTP Web
 # ==============================================================================
 
 import asyncio
@@ -236,19 +236,19 @@ def print_colored(text: str, color: str = Colors.WHITE):
 
 
 def print_success(text: str):
-    print_colored(f"[AYAT ✓] {text}", Colors.GREEN)
+    print_colored(f"[ANAS ✓] {text}", Colors.GREEN)
 
 
 def print_error(text: str):
-    print_colored(f"[AYAT ✗] {text}", Colors.RED)
+    print_colored(f"[ANAS ✗] {text}", Colors.RED)
 
 
 def print_warning(text: str):
-    print_colored(f"[AYAT !] {text}", Colors.YELLOW)
+    print_colored(f"[ANAS !] {text}", Colors.YELLOW)
 
 
 def print_info(text: str):
-    print_colored(f"[AYAT i] {text}", Colors.CYAN)
+    print_colored(f"[ANAS i] {text}", Colors.CYAN)
 
 
 # ==================== BOT STATE ====================
@@ -958,7 +958,7 @@ async def send_keep_alive(region="BD") -> bytes:
         return bytes.fromhex("0219")
 
 
-# ==================== AYAT BR RANK SQUAD PACKETS ====================
+# ==================== ANAS BR RANK SQUAD PACKETS ====================
 _BRR_14_1 = "08FBA33B0522052002041B0222220007000C00010004000547E265AE1080779546762514110104076fa2e8770e748c3f6a68ed75000000ff08080500cacfa16d"
 _BRR_14_3 = "0107090a0b120f19202729"
 _BRR_14_7 = "1002"
@@ -1952,7 +1952,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
             bot_state.log(f"👑 [TEAM {group_id}] {uid_str} is Squad Leader! Creating BR squad...", "success")
             await asyncio.sleep(TEAM_READY_DELAY)
 
-            # Send AYAT BR Ranked Create Team Packet
+            # Send ANAS BR Ranked Create Team Packet
             pkt = AYAT_create_team(key, iv, region=region)
             if not writer.is_closing():
                 writer.write(pkt)
@@ -2015,7 +2015,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
         bot_state.register_writer(uid_str, writer)
         optimize_tcp_socket(writer.get_extra_info("socket"))
 
-        # Send TCP Online startup token packet (identical to AYAT reference logic)
+        # Send TCP Online startup token packet
         tcp_online = await build_tcp_startup_packet(
             account_id=account_id,
             token=account_data.get("token") or "",
@@ -2365,7 +2365,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             await asyncio.sleep(0.2)
 
         bot_state.create_meta["stage_text"] = f"Group ready · {len(accounts)}/{count} bots live!"
-        _prog(f"🎉 All {len(accounts)} AYAT BR Rank Glory bots active & matchmaking!")
+        _prog(f"🎉 All {len(accounts)} ANAS BR Rank Glory bots active & matchmaking!")
         return accounts
 
     except Exception as e:
@@ -2382,7 +2382,7 @@ async def serve_index(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>AYAT CONTROL CENTER</h1><p>index.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>ANAS CONTROL CENTER</h1><p>index.html not found</p>", content_type="text/html")
 
 
 async def serve_dashboard(request):
@@ -2390,7 +2390,7 @@ async def serve_dashboard(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>AYAT GLORY DASHBOARD</h1><p>dashboard.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>ANAS GLORY DASHBOARD</h1><p>dashboard.html not found</p>", content_type="text/html")
 
 
 async def serve_login(request):
@@ -2398,11 +2398,11 @@ async def serve_login(request):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>AYAT GLORY LOGIN</h1><p>login.html not found</p>", content_type="text/html")
+    return aiohttp.web.Response(text="<h1>ANAS GLORY LOGIN</h1><p>login.html not found</p>", content_type="text/html")
 
 
 async def api_ping(request):
-    return aiohttp.web.json_response({"pong": True, "app": "AYAT BR RANK GLORY", "version": "OB55"})
+    return aiohttp.web.json_response({"pong": True, "app": "ANAS BR RANK GLORY", "version": "OB55"})
 
 
 async def api_stats(request):
@@ -2511,7 +2511,7 @@ async def api_create_team(request):
             return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
         count = max(1, min(4, count))
         asyncio.create_task(create_four_accounts(region, clan_id, count, "AYAT"))
-        return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} AYAT bots for {region}..."})
+        return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} ANAS bots for {region}..."})
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
 
@@ -3424,7 +3424,7 @@ def _mini_warn(m): print(f"  {_NEO.AMBER}{_NEO.B}▲{_NEO.R} {_NEO.AMBER}{m}{_NE
 def _mini_ask(p, d=""):
     N = _NEO
     try:
-        v = input(f"  {N.EMERALD}┌─[{N.GOLD}AYAT{N.EMERALD}]─▸{N.R} {p}").strip()
+        v = input(f"  {N.EMERALD}┌─[{N.GOLD}ANAS{N.EMERALD}]─▸{N.R} {p}").strip()
         return v if v else d
     except EOFError:
         return d
