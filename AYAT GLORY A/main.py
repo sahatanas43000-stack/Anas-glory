@@ -1742,7 +1742,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                                 "uid": str(uid),
                                 "password": password or str(acc.get("password")),
                                 "account_id": str(acc.get("account_id") or uid),
-                                "nickname": acc.get("name") or f"AYAT_{str(uid)[-4:]}",
+                                "nickname": acc.get("name") or f"ANAS_{str(uid)[-4:]}",
                                 "region": (region_override or acc.get("region") or region).upper(),
                                 "level": int(acc.get("level", 2) or 2),
                                 "exp": int(acc.get("exp", 48) or 48),
@@ -1847,7 +1847,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                     return v["data"]
                 return v if v is not None else d
 
-            nickname = _gf(4) or f"AYAT_{str(uid)[-4:]}"
+            nickname = _gf(4) or f"ANAS_{str(uid)[-4:]}"
             level = int(_gf(6, 1) or 1)
             exp = int(_gf(7, 0) or 0)
             likes = int(_gf(8, 0) or 0)
@@ -1898,7 +1898,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
 
     bot_state.register_account(
         uid=uid_str,
-        nickname=account_data.get("nickname", f"AYAT_{uid_str[-4:]}"),
+        nickname=account_data.get("nickname", f"ANAS_{uid_str[-4:]}"),
         region=region,
         level=account_data.get("level", 1),
         exp=account_data.get("exp", 0),
@@ -2208,7 +2208,7 @@ async def account_loop_guest(uid: str, password: str, region_override: Optional[
 
 
 # ==================== FOUR-ACCOUNT SQUAD CREATION ====================
-async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "AYAT", owner_username: Optional[str] = None, group_id: Optional[str] = None):
+async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "ANAS", owner_username: Optional[str] = None, group_id: Optional[str] = None):
     bot_state.creating = True
     bot_state.create_progress = []
     bot_state.create_meta = {
@@ -2250,7 +2250,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             lambda: AccountGenerator.generate_batch(
                 count=count,
                 region=region,
-                prefix="AYAT",
+                prefix="ANAS",
                 active_mode=True,
                 callback=_prog
             )
@@ -2510,7 +2510,7 @@ async def api_create_team(request):
         if bot_state.creating:
             return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
         count = max(1, min(4, count))
-        asyncio.create_task(create_four_accounts(region, clan_id, count, "AYAT"))
+        asyncio.create_task(create_four_accounts(region, clan_id, count, "ANAS"))
         return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} ANAS bots for {region}..."})
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
@@ -2793,7 +2793,7 @@ async def api_teams(request):
             bots_live.append({
                 "uid": str(live.get("uid") or gid),
                 "auth_uid": auid,
-                "nickname": live.get("nickname") or a.get("nickname") or f"AYAT_{auid[-4:]}",
+                "nickname": live.get("nickname") or a.get("nickname") or f"ANAS_{auid[-4:]}",
                 "status": st,
                 "is_paused": paused,
                 "active_matches": am,
@@ -2931,7 +2931,7 @@ async def api_squad_info(request):
             account_id = str(a.get("account_id", "")).strip()
             acc_info = bot_state.get_account(auth_uid) or bot_state.get_account(account_id)
             token = acc_info.get("token") or (token_cache.get(auth_uid) or {}).get("token") or ""
-            nickname = acc_info.get("nickname") or a.get("nickname") or f"AYAT_{auth_uid[-4:]}"
+            nickname = acc_info.get("nickname") or a.get("nickname") or f"ANAS_{auth_uid[-4:]}"
             bots.append({
                 "nickname": nickname,
                 "account_id": account_id or auth_uid,
@@ -3455,7 +3455,7 @@ _MINI_CLAN_JOIN_API = "https://ariyan-join-a9x.vercel.app/join"
 _MINI_LANG_MAP = {"BD": "bn", "IND": "hi"}
 _MINI_ALIASES  = {"BD": ["BD"], "IND": ["IND", "IN"]}
 
-_MINI_AUTO_BIO = "POWERED BY AYAT OFFICIAL TG Codexayat"
+_MINI_AUTO_BIO = "POWERED BY ANAS OFFICIAL"
 _MINI_SKILL_HOMOR  = homor_rudp.SKILL_HOMOR
 _MINI_CLAIM_AVATAR = bytes.fromhex("27 D2 78 C5 57 91 4A 29 99 12 90 FC 2D C8 F6 D2")
 _MINI_CHOOSE_PIC   = bytes.fromhex("9B B7 A3 17 CD 23 52 54 FE D7 1E C2 EB A1 E7 18")
@@ -3494,12 +3494,12 @@ _MINI_FIELD_22 = bytes.fromhex(
 
 def _mini_make_name():
     d = "".join(random.choice(string.digits) for _ in range(6))
-    return "AYAT_" + d[:6]
+    return "ANAS_" + d[:6]
 
 
 def _mini_gen_password():
     s = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(8))
-    return f"AYAT_{s}"
+    return f"ANAS_{s}"
 
 
 def _mini_sign(payload_str: str) -> str:
@@ -4210,7 +4210,7 @@ async def main():
                  str(a.get("region", "")).strip() or "BD",
                  str(a.get("clan_id", "")).strip() or None,
                  str(a.get("account_id") or a["uid"]),
-                 str(a.get("name") or f"AYAT_{str(a['uid'])[-4:]}"))
+                 str(a.get("name") or f"ANAS_{str(a['uid'])[-4:]}"))
                 for a in wizard_extra
             ]
         elif not wizard_res:
@@ -4224,7 +4224,7 @@ async def main():
                 (a["uid"], a["password"], a.get("region", "BD"),
                  a.get("clan_id") if str(a["uid"]) in failed_join_uids else None,
                  str(a.get("account_id") or a["uid"]),
-                 str(a.get("name") or f"AYAT_{str(a['uid'])[-4:]}"))
+                 str(a.get("name") or f"ANAS_{str(a['uid'])[-4:]}"))
                 for a in created_accounts
             ]
 
