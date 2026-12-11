@@ -35,6 +35,9 @@ if sys.platform == "win32":
         pass
 
 warnings.filterwarnings("ignore")
+
+# Prepare bundled dependencies and Android fallbacks before importing them.
+import auto_deps
 try:
     import urllib3
     urllib3.disable_warnings()
