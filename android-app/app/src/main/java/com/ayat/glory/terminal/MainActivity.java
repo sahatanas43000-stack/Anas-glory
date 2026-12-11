@@ -3,14 +3,13 @@ package com.ayat.glory.terminal;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.content.SharedPreferences;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
@@ -24,7 +23,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.regex.Pattern;
 
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -35,8 +33,6 @@ import com.chaquo.python.android.AndroidPlatform;
  * this APK via Chaquopy - no Termux window. main.py source is NOT changed.
  */
 public class MainActivity extends Activity {
-
-    private static final String CHANNEL_URL = "https://t.me/ayat_vai2";
 
     private static final int RED = Color.parseColor("#D92323");
     private static final int RED_DARK = Color.parseColor("#B91C1C");
@@ -77,17 +73,58 @@ public class MainActivity extends Activity {
         }
     };
 
+    private static final String PREFS_NAME = "anas_terminal_state";
+    private static final String PREF_LOG = "terminal_log";
+    private static final int MAX_SAVED_LOG_CHARS = 250000;
+
     @Override protected void onCreate(Bundle s) {
         super.onCreate(s);
         setContentView(buildUi());
-        printInitialScreen();
+        restoreTerminalLog();
+        if (terminalText.length() == 0) printInitialScreen();
+        attachPythonBridgeIfRunning();
         refreshStatus();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        attachPythonBridgeIfRunning();
+        ui.removeCallbacks(poller);
         ui.post(poller);
     }
 
+    @Override protected void onPause() {
+        saveTerminalLog();
+        ui.removeCallbacks(poller);
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
+        saveTerminalLog();
         ui.removeCallbacks(poller);
         super.onDestroy();
+    }
+
+    private void attachPythonBridgeIfRunning() {
+        try {
+            if (Python.isStarted()) {
+                bridge = Python.getInstance().getModule("bridge");
+                engineStarted = bridge.callAttr("is_running").toBoolean();
+            }
+        } catch (Exception ignored) { engineStarted = false; }
+    }
+
+    private void restoreTerminalLog() {
+        String saved = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(PREF_LOG, "");
+        if (saved != null && !saved.isEmpty()) terminalText.setText(saved);
+    }
+
+    private void saveTerminalLog() {
+        if (terminalText == null) return;
+        CharSequence current = terminalText.getText();
+        int start = Math.max(0, current.length() - MAX_SAVED_LOG_CHARS);
+        String saved = current.subSequence(start, current.length()).toString();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putString(PREF_LOG, saved).apply();
     }
 
     private void appendRaw(String text) {
@@ -216,6 +253,7 @@ public class MainActivity extends Activity {
         }
         terminalText.append(line);
         terminalText.append("\n");
+        saveTerminalLog();
         if (terminalScroll != null && wasAtBottom) terminalScroll.post(() -> terminalScroll.fullScroll(View.FOCUS_DOWN));
     }
 
@@ -244,7 +282,7 @@ public class MainActivity extends Activity {
         header.setLayoutParams(hp);
 
         TextView logo = new TextView(this);
-        logo.setText("A");
+        logo.setText("N");
         logo.setTextColor(Color.WHITE);
         logo.setTextSize(22);
         logo.setTypeface(Typeface.DEFAULT_BOLD);
@@ -264,7 +302,7 @@ public class MainActivity extends Activity {
         titleBox.setLayoutParams(new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView title = new TextView(this);
-        title.setText("AYAT GLORY");
+        title.setText("ANAS GLORY");
         title.setTextColor(RED_DARK);
         title.setTextSize(19);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -398,7 +436,7 @@ public class MainActivity extends Activity {
         clear.setTypeface(Typeface.DEFAULT_BOLD);
         clear.setOnClickListener(v -> {
             terminalText.setText("");
-            appendLine("[AYAT] Terminal cleared.", GREEN);
+            appendLine("[ANAS] Terminal cleared.", GREEN);
         });
         addBottomButton(row, clear, false);
 
@@ -406,7 +444,7 @@ public class MainActivity extends Activity {
         copy.setTypeface(Typeface.DEFAULT_BOLD);
         copy.setOnClickListener(v -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newPlainText("AYAT GLORY", terminalText.getText()));
+            clipboard.setPrimaryClip(ClipData.newPlainText("ANAS GLORY", terminalText.getText()));
             Toast.makeText(this, "Terminal log copy hoise", Toast.LENGTH_SHORT).show();
         });
         addBottomButton(row, copy, false);
@@ -454,8 +492,8 @@ public class MainActivity extends Activity {
 
     private void printInitialScreen() {
         appendLine("\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557", RED);
-        appendLine("\u2551   AYAT GLORY VIP ENGINE   \u2551", RED);
-        appendLine("\u2551   Channel: t.me/ayat_vai2   \u2551", RED);
+        appendLine("\u2551   ANAS GLORY ENGINE   \u2551", RED);
+        appendLine("\u2551      \u2551", RED);
         appendLine("\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d", RED);
         appendLine("[AYAT] Python engine runs inside this app.", TERM_MUTED);
         appendLine("[AYAT] Press RESTART to start main.py.", TERM_GREEN);
@@ -480,6 +518,7 @@ public class MainActivity extends Activity {
         sb.setSpan(new ForegroundColorSpan(color), start, start + line.length(),
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         terminalText.append(sb);
+        saveTerminalLog();
 
         if (terminalScroll != null && wasAtBottom) {
             terminalScroll.post(() -> terminalScroll.fullScroll(View.FOCUS_DOWN));
@@ -533,7 +572,7 @@ public class MainActivity extends Activity {
             engineStarted = true;
             refreshStatus();
             appendLine("[AYAT] main.py start hoise (" + result + ") - ekhanei output dekhabe.", GREEN);
-            Toast.makeText(this, "AYAT GLORY app-er vitorei chalche", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "ANAS GLORY app-er vitorei chalche", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
             appendLine("[AYAT] Start hoyni: " + e.getMessage(), RED);
             Toast.makeText(this, "Start hoyni: " + e.getMessage(), Toast.LENGTH_LONG).show();
