@@ -61,7 +61,7 @@ chaquopy {
             install "requests"
             install "colorama"
             install "pycryptodome"
-            install "protobuf==4.25.3"
+            install "protobuf==7.35.1"
         }
     }
 }
