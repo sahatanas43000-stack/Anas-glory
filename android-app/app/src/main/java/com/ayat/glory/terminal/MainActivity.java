@@ -45,11 +45,15 @@ public class MainActivity extends Activity {
     private static final int DARK = Color.parseColor("#111827");
     private static final int GRAY = Color.parseColor("#6B7280");
 
-    // ANSI sequences are not rendered by Android TextView.
-    private static final Pattern ANSI_CSI = Pattern.compile(
-            "(?:\\u001B|\\u009B)?\\[[0-?]*[ -/]*[A-Za-z]");
-    private static final Pattern ANSI_OSC = Pattern.compile(
-            "\\u001B\\][^\\u0007]*(?:\\u0007|\\u001B\\\\)");
+    // ANSI terminal stream support.
+    private static final int TERM_GREEN = Color.rgb(80, 220, 120), TERM_WHITE = Color.rgb(225, 231, 235);
+    private static final int TERM_RED = Color.rgb(255, 95, 95), TERM_YELLOW = Color.rgb(255, 205, 90);
+    private static final int TERM_BLUE = Color.rgb(100, 170, 255), TERM_CYAN = Color.rgb(80, 220, 220);
+    private static final int TERM_MAGENTA = Color.rgb(220, 140, 255), TERM_MUTED = Color.rgb(145, 155, 165);
+    private final StringBuilder pendingLine = new StringBuilder();
+    private final java.util.ArrayList<Integer> pendingColors = new java.util.ArrayList<>();
+    private int currentTermColor = TERM_WHITE;
+    private boolean boldTermText = false;
 
     private TextView terminalText;
     private TextView statusText;
@@ -87,20 +91,91 @@ public class MainActivity extends Activity {
 
     private void appendRaw(String text) {
         if (terminalText == null || text == null || text.isEmpty()) return;
-
-        // TextView cannot interpret terminal ANSI color/cursor sequences.
-        // Remove both normal escape sequences and damaged sequences where
-        // the ESC byte was lost but the visible "[...m" text remains.
-        String clean = ANSI_OSC.matcher(text).replaceAll("");
-        clean = ANSI_CSI.matcher(clean).replaceAll("");
-
-        // Keep output readable when scripts use terminal carriage returns.
-        clean = clean.replace("\r\n", "\n").replace('\r', '\n').replace("\b", "");
-        clean = clean.replaceAll("[\\p{Cc}&&[^\\n\\t]]", "");
-
-        for (String line : clean.split("\n", -1)) {
-            if (!line.isEmpty()) appendLine(line, DARK);
+        int i = 0;
+        while (i < text.length()) {
+            char ch = text.charAt(i);
+            if (ch == 27 && i + 1 < text.length() && text.charAt(i + 1) == '[') {
+                int end = i + 2;
+                while (end < text.length() && !(text.charAt(end) >= '@' && text.charAt(end) <= '~')) end++;
+                if (end >= text.length()) break;
+                handleTerminalEscape(text.substring(i + 2, end), text.charAt(end));
+                i = end + 1; continue;
+            }
+            if (ch == '\\r') {
+                if (i + 1 < text.length() && text.charAt(i + 1) == '\\n') { flushPendingLine(); i += 2; }
+                else { pendingLine.setLength(0); pendingColors.clear(); i++; }
+                continue;
+            }
+            if (ch == '\\n') { flushPendingLine(); i++; continue; }
+            if (ch == '\\b') {
+                if (pendingLine.length() > 0) { pendingLine.setLength(pendingLine.length()-1); pendingColors.remove(pendingColors.size()-1); }
+                i++; continue;
+            }
+            if (ch == '\\t' || ch >= 32) { pendingLine.append(ch); pendingColors.add(currentTermColor); }
+            i++;
         }
+    }
+
+    private void handleTerminalEscape(String params, char command) {
+        if (command == 'm') {
+            String[] codes = params.isEmpty() ? new String[]{"0"} : params.split(";");
+            for (String value : codes) {
+                int code;
+                try { code = value.isEmpty() ? 0 : Integer.parseInt(value); } catch (NumberFormatException ignored) { continue; }
+                switch (code) {
+                    case 0: currentTermColor = TERM_WHITE; boldTermText = false; break;
+                    case 1: boldTermText = true; break;
+                    case 22: boldTermText = false; break;
+                    case 31: currentTermColor = TERM_RED; break;
+                    case 32: currentTermColor = TERM_GREEN; break;
+                    case 33: currentTermColor = TERM_YELLOW; break;
+                    case 34: currentTermColor = TERM_BLUE; break;
+                    case 35: currentTermColor = TERM_MAGENTA; break;
+                    case 36: currentTermColor = TERM_CYAN; break;
+                    case 37: currentTermColor = TERM_WHITE; break;
+                    case 90: currentTermColor = TERM_MUTED; break;
+                    case 91: currentTermColor = Color.rgb(255,120,120); break;
+                    case 92: currentTermColor = Color.rgb(130,255,160); break;
+                    case 93: currentTermColor = Color.rgb(255,225,130); break;
+                    case 94: currentTermColor = Color.rgb(140,190,255); break;
+                    case 95: currentTermColor = Color.rgb(235,165,255); break;
+                    case 96: currentTermColor = Color.rgb(140,245,245); break;
+                    case 97: currentTermColor = Color.WHITE; break;
+                    case 39: currentTermColor = TERM_WHITE; break;
+                }
+            }
+        } else if (command == 'K') { pendingLine.setLength(0); pendingColors.clear(); }
+        else if (command == 'J' && ("2".equals(params) || "3".equals(params))) {
+            terminalText.setText(""); pendingLine.setLength(0); pendingColors.clear();
+        }
+        // Consume cursor-control sequences so raw escape codes never pollute the log.
+    }
+
+    private void flushPendingLine() {
+        SpannableStringBuilder line = new SpannableStringBuilder(pendingLine.toString());
+        int start = 0;
+        while (start < pendingColors.size()) {
+            int color = pendingColors.get(start), end = start + 1;
+            while (end < pendingColors.size() && pendingColors.get(end) == color) end++;
+            line.setSpan(new ForegroundColorSpan(color), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            start = end;
+        }
+        if (boldTermText && line.length() > 0)
+            line.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, line.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        appendStyledLine(line);
+        pendingLine.setLength(0); pendingColors.clear();
+    }
+
+    private void appendStyledLine(CharSequence line) {
+        boolean wasAtBottom = true;
+        if (terminalScroll != null && terminalScroll.getChildCount() > 0) {
+            View content = terminalScroll.getChildAt(0);
+            int range = Math.max(0, content.getHeight() - terminalScroll.getHeight());
+            wasAtBottom = terminalScroll.getScrollY() >= range - dp(32);
+        }
+        terminalText.append(line);
+        terminalText.append("\\n");
+        if (terminalScroll != null && wasAtBottom) terminalScroll.post(() -> terminalScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private View buildUi() {
@@ -182,17 +257,21 @@ public class MainActivity extends Activity {
     private View buildTerminalCard() {
         terminalScroll = new ScrollView(this);
         terminalScroll.setFillViewport(true);
-        terminalScroll.setBackground(roundedBg(Color.WHITE, Color.parseColor("#F3C2C2"), dp(18)));
+        terminalScroll.setVerticalScrollBarEnabled(true);
+        terminalScroll.setSmoothScrollingEnabled(true);
+        terminalScroll.setBackground(roundedBg(Color.parseColor("#080D12"), Color.parseColor("#263442"), dp(14)));
         terminalScroll.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         lp.bottomMargin = dp(10);
         terminalScroll.setLayoutParams(lp);
         terminalText = new TextView(this);
-        terminalText.setTextColor(DARK);
+        terminalText.setTextColor(TERM_WHITE);
         terminalText.setTextSize(13);
-        terminalText.setTypeface(Typeface.MONOSPACE);
-        terminalText.setLineSpacing(0f, 1.15f);
+        terminalText.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
+        terminalText.setTextIsSelectable(true);
+        terminalText.setLineSpacing(dp(2), 1.08f);
+        terminalText.setGravity(Gravity.TOP | Gravity.START);
         terminalScroll.addView(terminalText);
         return terminalScroll;
     }
@@ -231,8 +310,8 @@ public class MainActivity extends Activity {
         row.setLayoutParams(rowLp);
 
         TextView prefix = new TextView(this);
-        prefix.setText("AYAT>");
-        prefix.setTextColor(RED_DARK);
+        prefix.setText("~ $");
+        prefix.setTextColor(TERM_GREEN);
         prefix.setTextSize(15);
         prefix.setTypeface(Typeface.DEFAULT_BOLD);
         prefix.setPadding(0, 0, dp(8), 0);
@@ -240,8 +319,8 @@ public class MainActivity extends Activity {
 
         inputBox = new EditText(this);
         inputBox.setHint("Enter Guild ID, choice or command...");
-        inputBox.setTextColor(DARK);
-        inputBox.setHintTextColor(GRAY);
+        inputBox.setTextColor(TERM_WHITE);
+        inputBox.setHintTextColor(TERM_MUTED);
         inputBox.setTextSize(14);
         inputBox.setSingleLine(true);
         inputBox.setBackground(null);
@@ -337,8 +416,8 @@ public class MainActivity extends Activity {
         appendLine("\u2551   AYAT GLORY VIP ENGINE   \u2551", RED);
         appendLine("\u2551   Channel: t.me/ayat_vai2   \u2551", RED);
         appendLine("\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d", RED);
-        appendLine("[AYAT] Python app-er vitorei cholbe (Termux lagbe na).", DARK);
-        appendLine("[AYAT] RESTART chap dile main.py start hobe.", GREEN);
+        appendLine("[AYAT] Python engine runs inside this app.", TERM_MUTED);
+        appendLine("[AYAT] Press RESTART to start main.py.", TERM_GREEN);
         appendLine("", DARK);
     }
 
@@ -377,7 +456,7 @@ public class MainActivity extends Activity {
             inputBox.requestFocus();
             return;
         }
-        appendLine("AYAT> " + text, RED);
+        appendLine("~ $ " + text, TERM_GREEN);
         inputBox.setText("");
         if (bridge == null || !engineStarted) {
             appendLine("[AYAT] Age RESTART chap din, tarpor input din.", RED);
