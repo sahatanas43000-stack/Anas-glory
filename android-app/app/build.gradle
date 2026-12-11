@@ -51,7 +51,7 @@ android {
     }
 }
 
-// Correct Chaquopy 16.x configuration.
+// Chaquopy Python configuration.
 chaquopy {
     defaultConfig {
         version = "3.11"
@@ -64,5 +64,5 @@ chaquopy {
 }
 
 dependencies {
-    implementation "com.chaquo.python:chaquopy:16.1.0"
+    implementation "com.chaquo.python.runtime:chaquopy:16.1.0"
 }
