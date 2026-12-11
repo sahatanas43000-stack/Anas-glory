@@ -3,7 +3,7 @@ name: Android Automatic Release
 on:
   push:
     branches: [main]
-    paths: ['android-app/**', '.github/workflows/android-release.yml']
+    paths: ['android-app/**', 'AYAT GLORY A/**', '.github/workflows/android-release.yml']
   workflow_dispatch:
 permissions:
   contents: write
