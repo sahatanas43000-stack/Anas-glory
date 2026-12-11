@@ -34,12 +34,12 @@ import com.chaquo.python.android.AndroidPlatform;
  */
 public class MainActivity extends Activity {
 
-    private static final int RED = Color.parseColor("#D92323");
-    private static final int RED_DARK = Color.parseColor("#B91C1C");
-    private static final int GREEN = Color.parseColor("#1E8E3E");
-    private static final int NAVY = Color.parseColor("#111827");
-    private static final int DARK = Color.parseColor("#111827");
-    private static final int GRAY = Color.parseColor("#6B7280");
+    private static final int RED = Color.parseColor("#6D28D9");
+    private static final int RED_DARK = Color.parseColor("#4C1D95");
+    private static final int GREEN = Color.parseColor("#059669");
+    private static final int NAVY = Color.parseColor("#172554");
+    private static final int DARK = Color.parseColor("#172033");
+    private static final int GRAY = Color.parseColor("#64748B");
 
     // ANSI terminal stream support.
     private static final int TERM_GREEN = Color.rgb(80, 220, 120), TERM_WHITE = Color.rgb(225, 231, 235);
@@ -261,7 +261,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(10), dp(10), dp(10), dp(10));
-        root.setBackgroundColor(Color.parseColor("#FFF1F4"));
+        root.setBackgroundColor(Color.parseColor("#EEF2FF"));
         root.addView(buildHeader());
         root.addView(buildTerminalCard());
         root.addView(buildQuickRow());
@@ -275,7 +275,7 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(10), dp(12), dp(10));
-        header.setBackground(roundedBg(Color.WHITE, Color.parseColor("#F3C2C2"), dp(18)));
+        header.setBackground(roundedBg(Color.WHITE, Color.parseColor("#C4B5FD"), dp(18)));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hp.bottomMargin = dp(10);
@@ -328,18 +328,18 @@ public class MainActivity extends Activity {
         terminalScroll.setFillViewport(true);
         terminalScroll.setVerticalScrollBarEnabled(true);
         terminalScroll.setSmoothScrollingEnabled(true);
-        terminalScroll.setBackground(roundedBg(Color.parseColor("#080D12"), Color.parseColor("#263442"), dp(14)));
-        terminalScroll.setPadding(dp(14), dp(12), dp(14), dp(12));
+        terminalScroll.setBackground(roundedBg(Color.parseColor("#111827"), Color.parseColor("#8B5CF6"), dp(14)));
+        terminalScroll.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         lp.bottomMargin = dp(10);
         terminalScroll.setLayoutParams(lp);
         terminalText = new TextView(this);
         terminalText.setTextColor(TERM_WHITE);
-        terminalText.setTextSize(13);
+        terminalText.setTextSize(11);
         terminalText.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
         terminalText.setTextIsSelectable(true);
-        terminalText.setLineSpacing(dp(2), 1.08f);
+        terminalText.setLineSpacing(dp(1), 1.0f);
         terminalText.setGravity(Gravity.TOP | Gravity.START);
         terminalScroll.addView(terminalText);
         return terminalScroll;
@@ -352,14 +352,14 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(8);
         row.setLayoutParams(rowLp);
-        String[] labels = {"1", "2", "3", "BD", "IND"};
+        String[] labels = {"0", "1", "2", "3", "4", "BD", "IND"};
         for (int i = 0; i < labels.length; i++) {
             final String value = labels[i];
-            Button b = textButton(value, Color.parseColor("#FFF1F2"), RED, Color.parseColor("#F3B3B3"));
-            b.setTextSize(15);
+            Button b = textButton(value, Color.parseColor("#EDE9FE"), Color.parseColor("#5B21B6"), Color.parseColor("#A78BFA"));
+            b.setTextSize(12);
             b.setTypeface(Typeface.DEFAULT_BOLD);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-            if (i > 0) lp.leftMargin = dp(8);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            if (i > 0) lp.leftMargin = dp(3);
             b.setLayoutParams(lp);
             b.setOnClickListener(v -> quickSend(value));
             row.addView(b);
@@ -372,15 +372,15 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(10), dp(4), dp(6), dp(4));
-        row.setBackground(roundedBg(Color.WHITE, Color.parseColor("#F3C2C2"), dp(28)));
+        row.setBackground(roundedBg(Color.WHITE, Color.parseColor("#C4B5FD"), dp(24)));
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(8);
         row.setLayoutParams(rowLp);
 
         TextView prefix = new TextView(this);
-        prefix.setText("~ $");
-        prefix.setTextColor(TERM_GREEN);
+        prefix.setText("ZX>");
+        prefix.setTextColor(RED_DARK);
         prefix.setTextSize(15);
         prefix.setTypeface(Typeface.DEFAULT_BOLD);
         prefix.setPadding(0, 0, dp(8), 0);
@@ -388,8 +388,8 @@ public class MainActivity extends Activity {
 
         inputBox = new EditText(this);
         inputBox.setHint("Enter Guild ID, choice or command...");
-        inputBox.setTextColor(TERM_WHITE);
-        inputBox.setHintTextColor(TERM_MUTED);
+        inputBox.setTextColor(DARK);
+        inputBox.setHintTextColor(GRAY);
         inputBox.setTextSize(14);
         inputBox.setSingleLine(true);
         inputBox.setBackground(null);
@@ -430,7 +430,7 @@ public class MainActivity extends Activity {
         });
         addBottomButton(row, clear, false);
 
-        Button copy = textButton("COPY", Color.WHITE, RED, RED);
+        Button copy = textButton("COPY LOG", Color.WHITE, RED, RED);
         copy.setTypeface(Typeface.DEFAULT_BOLD);
         copy.setOnClickListener(v -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
