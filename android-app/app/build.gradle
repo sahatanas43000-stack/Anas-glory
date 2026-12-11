@@ -1,20 +1,20 @@
+
 plugins {
     id "com.android.application"
     id "com.chaquo.python"
 }
 
-// Copy the UNCHANGED engine sources (AYAT GLORY A/*.py) into Chaquopy's
-// python source dir at build time, so no workflow-file edit is needed and
-// main.py in the repo is never modified. Secrets are never copied:
-// accounts.json / token_cache.json / devices.json are excluded.
+// Copy the existing Python engine sources.
 def ayatGloryDir = file("${rootDir.parent}/AYAT GLORY A")
 
 tasks.register('copyAyatPython', Copy) {
     onlyIf { ayatGloryDir.exists() }
+
     from ayatGloryDir
     include '*.py'
     include 'clan_state.json'
     include 'glory.json'
+
     into file('src/main/python')
 }
 
@@ -25,7 +25,6 @@ tasks.named('preBuild') {
 android {
     namespace "com.ayat.glory.terminal"
     compileSdk 34
-    // Lets AGP auto-download the NDK in CI (Chaquopy needs it for native wheels).
     ndkVersion "26.1.10909125"
 
     defaultConfig {
@@ -40,20 +39,21 @@ android {
         }
     }
 
-    python {
-        version "3.11"
-        // DIAGNOSTIC lean set: pure-Python only, to get a green build first.
-        // httpx / pycryptodome / protobuf temporarily removed - if the build
-        // still fails, pip wheels are NOT the cause. Add back one by one.
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Correct Chaquopy 16.x configuration.
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+
         pip {
             install "requests"
             install "colorama"
         }
-    }
-
-    compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
     }
 }
 
