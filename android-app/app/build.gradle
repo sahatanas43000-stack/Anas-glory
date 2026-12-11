@@ -37,7 +37,7 @@ android {
         applicationId "com.ayat.glory.terminal"
         minSdk 24
         targetSdk 34
-        versionCode (System.getenv("ANDROID_VERSION_CODE") ?: "7").toInteger()
+        versionCode 7
         versionName "1.6"
 
         ndk {
