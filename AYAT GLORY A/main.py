@@ -3722,6 +3722,29 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/stats", api_admin_stats)
     app.router.add_get("/api/admin/history", api_admin_history)
 
+    async def _web_startup(web_app):
+        # Gunicorn does not call the interactive CLI main(); start the web-mode
+        # supervisor explicitly so account workers launched from web requests
+        # are monitored and recovered.
+        web_app["supervisor_task"] = asyncio.create_task(_squad_supervisor_loop())
+        print_info("[WEB] Background supervisor started.")
+
+    async def _web_cleanup(web_app):
+        task = web_app.get("supervisor_task")
+        if task and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        workers = list(bot_state.account_workers.values())
+        for worker in workers:
+            if worker and not worker.done():
+                worker.cancel()
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
+        bot_state.account_workers.clear()
+        print_info("[WEB] Background workers stopped.")
+
+    app.on_startup.append(_web_startup)
+    app.on_cleanup.append(_web_cleanup)
     return app
 
 
