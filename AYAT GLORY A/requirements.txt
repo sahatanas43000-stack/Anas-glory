@@ -7,3 +7,4 @@ protobuf
 protobuf-decoder
 google-play-scraper
 colorama
+gunicorn
