@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: anas-glory-web
+    runtime: python
+    plan: free
+    rootDir: AYAT GLORY A
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn "main:create_web_app()" --worker-class aiohttp.GunicornWebWorker --bind 0.0.0.0:$PORT --workers 1 --timeout 120
+    healthCheckPath: /api/ping
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: ADMIN_PASSWORD
+        sync: false
