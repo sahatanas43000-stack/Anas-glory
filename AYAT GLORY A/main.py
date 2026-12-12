@@ -3646,7 +3646,26 @@ async def api_admin_history(request):
 
 # ==================== WEB APPLICATION INITIALIZATION ====================
 def create_web_app() -> aiohttp.web.Application:
-    app = aiohttp.web.Application()
+    # Keep account-control and global telemetry APIs private on the public web service.
+    admin_only_paths = {
+        "/api/stats", "/api/state", "/api/progress", "/api/logs/clear",
+        "/api/create_team", "/api/account/add", "/api/account/delete",
+        "/api/account/refresh", "/api/account/pause", "/api/account/pause_all",
+        "/api/account/restart", "/api/teams", "/api/team/delete", "/api/clan/info",
+    }
+
+    @aiohttp.web.middleware
+    async def web_auth_guard(request, handler):
+        if request.path in admin_only_paths:
+            session = _current_user(request)
+            if not session or not session.get("is_admin"):
+                return aiohttp.web.json_response(
+                    {"ok": False, "error": "Admin authentication required"},
+                    status=401,
+                )
+        return await handler(request)
+
+    app = aiohttp.web.Application(middlewares=[web_auth_guard])
 
     # Route mappings
     app.router.add_get("/", serve_login)
